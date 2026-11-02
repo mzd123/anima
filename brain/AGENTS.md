@@ -1,0 +1,47 @@
+# brain
+
+大脑：LangChain 智能问答 Agent — HTTP + SSE，可调 LLM / 外部 HTTP / MCP（limbs）。
+
+## 建议阅读顺序（整条问答链路）
+
+1. `app/main.py` — 中间件 / 路由挂载
+2. `app/api/deps.py` — Bearer 鉴权
+3. `app/api/chat.py` — HTTP/SSE 入口
+4. `app/agent/service.py` — ReAct `create_agent` 编排（核心）
+5. `app/agent/callbacks.py` — `[LLM]`/`[工具]` 进出日志
+6. `app/mcp/client.py` + `app/tools/http_tools.py` — 工具实现
+7. `../limbs/.../KnowledgeTools.java` — Java 侧工具
+
+## 结构
+
+```
+app/
+  api/       # FastAPI 路由
+  agent/     # LangChain Agent 编排
+  tools/     # HTTP 等本地工具
+  mcp/       # MCP 客户端适配（对接 limbs）
+  core/      # 配置
+```
+
+## 运行
+
+```bash
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+.venv/bin/uvicorn app.main:app --reload --port 8000
+```
+
+健康检查：`GET /health`
+
+日志：`brain/logs/brain.log`（控制台同步输出，10MB 滚动）
+
+TraceId：请求头 `X-Trace-Id`（无则服务端生成），日志格式第三列；调 limbs 时同 Header 下传。
+串联示例：`grep <traceId> brain/logs/brain.log limbs/logs/limbs.log`
+
+发问时日志（精简）：
+- `[鉴权] → in / ← out` 校验权限
+- `[LLM] → in / ← out` 每次调大模型（ReAct 多轮会多对）
+- `[工具] → in / ← out` 每次调工具（brain 回调；limbs 侧同名）
+
+鉴权：登录凭证写入表 `auth_token`（30 分钟）；对话接口每次带 `Authorization: Bearer <token>` 查库校验。问答写入 `chat_message.user_id`。默认账号 `admin` / `admin123`。

@@ -1,0 +1,29 @@
+{
+  "project": "dawn",
+  "python": {
+    "name": "brain",
+    "version": "3.11",
+    "path": "brain",
+    "entry": "uvicorn app.main:app --host 0.0.0.0 --port 8000",
+    "health": "http://127.0.0.1:8000/health"
+  },
+  "java": {
+    "name": "limbs",
+    "jdk": "17+",
+    "path": "limbs",
+    "port": 8081,
+    "health": "http://127.0.0.1:8081/actuator/health"
+  },
+  "web": {
+    "name": "senses",
+    "node": "18+",
+    "path": "senses",
+    "port": 5173
+  },
+  "required_env": [
+    "LLM_API_KEY",
+    "LLM_BASE_URL",
+    "LLM_MODEL",
+    "MCP_SSE_URL"
+  ]
+}

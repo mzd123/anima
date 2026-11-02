@@ -1,0 +1,31 @@
+server:
+  port: 8081
+  tomcat:
+    accesslog:
+      enabled: true
+      directory: logs
+      prefix: limbs-access
+      suffix: .log
+      pattern: "%h %l %u %t \"%r\" %s %b %D"
+      rotate: true
+
+spring:
+  application:
+    name: limbs
+  ai:
+    mcp:
+      server:
+        name: limbs
+        version: 0.1.0
+        type: SYNC
+        sse-message-endpoint: /mcp/message
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+# 具体格式与落盘由 logback-spring.xml 控制
+logging:
+  config: classpath:logback-spring.xml

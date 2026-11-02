@@ -1,0 +1,622 @@
+<template>
+  <div v-if="!authed" class="login-page">
+    <div class="login-card">
+      <div class="brand">Dawn</div>
+      <div class="sub">登录后开始对话</div>
+      <form class="login-form" @submit.prevent="doLogin">
+        <label>
+          用户名
+          <input v-model="username" autocomplete="username" placeholder="admin" />
+        </label>
+        <label>
+          密码
+          <input
+            v-model="password"
+            type="password"
+            autocomplete="current-password"
+            placeholder="admin123"
+          />
+        </label>
+        <p v-if="authError" class="err">{{ authError }}</p>
+        <button type="submit" :disabled="authLoading">
+          {{ authLoading ? '登录中…' : '登录' }}
+        </button>
+        <button type="button" class="ghost" :disabled="authLoading" @click="doRegister">
+          注册并登录
+        </button>
+      </form>
+      <p class="hint">默认账号 admin / admin123 · 凭证 30 分钟有效</p>
+    </div>
+  </div>
+
+  <div v-else class="shell">
+    <aside class="sidebar">
+      <div class="sidebar-head">
+        <div class="brand">Dawn</div>
+        <button type="button" class="new-chat" @click="startNewChat">新对话</button>
+      </div>
+      <div class="sidebar-label">近 7 天</div>
+      <div class="session-list">
+        <button
+          v-for="s in sessions"
+          :key="s.session_id"
+          type="button"
+          class="session-item"
+          :class="{ active: s.session_id === sessionId }"
+          @click="openSession(s.session_id)"
+        >
+          <span class="session-title">{{ s.title }}</span>
+          <span v-if="s.last_at" class="session-time">{{ formatSessionTime(s.last_at) }}</span>
+        </button>
+        <p v-if="!sessions.length && !sessionsLoading" class="session-empty">暂无会话</p>
+      </div>
+      <div class="sidebar-foot">
+        <span>{{ user?.display_name || user?.username }}</span>
+        <button class="link" type="button" @click="doLogout">退出</button>
+      </div>
+    </aside>
+
+    <div class="page">
+      <header class="top">
+        <div class="sub">{{ readOnly ? '历史会话 · 只读' : 'senses · 智能问答' }}</div>
+        <div class="meta">
+          <span v-if="sessionId" class="sid">session: {{ shortSession }}</span>
+          <button
+            v-if="readOnly && liveSessionId"
+            class="link"
+            type="button"
+            @click="backToLive"
+          >
+            回到当前
+          </button>
+        </div>
+      </header>
+
+      <main ref="listRef" class="list">
+        <div
+          v-for="(m, i) in messages"
+          :key="i"
+          class="row"
+          :class="m.role"
+        >
+          <div
+            v-if="m.role === 'assistant' && (m.trace || []).length"
+            class="react-trail"
+          >
+            <details
+              v-for="(seg, si) in m.trace"
+              :key="si"
+              class="trace"
+              :class="[
+                seg.kind === 'thinking' ? 'thinking' : 'actions',
+                {
+                  streaming:
+                    loading &&
+                    i === messages.length - 1 &&
+                    isTraceSegActive(m.trace, si),
+                },
+              ]"
+            >
+              <summary>
+                <span class="trace-label">
+                  {{
+                    seg.kind === 'thinking'
+                      ? thinkingTitle(m.trace, si)
+                      : actionTitle(seg)
+                  }}
+                </span>
+                <span
+                  v-if="
+                    loading &&
+                    i === messages.length - 1 &&
+                    isTraceSegActive(m.trace, si)
+                  "
+                  class="trace-dots"
+                  aria-hidden="true"
+                ><i /><i /><i /></span>
+              </summary>
+              <!-- 内容始终挂在 DOM 里累加；默认折叠，展开即看到当前进度并继续流式 -->
+              <div v-if="seg.kind === 'thinking'" class="trace-body">
+                {{ seg.content }}
+              </div>
+              <div v-else class="tool-list">
+                <div
+                  v-for="(row, ai) in (seg.items || []).map(parseToolLine)"
+                  :key="ai"
+                  class="tool-row"
+                  :class="row.kind"
+                >
+                  <span class="tool-tag">{{ row.tag }}</span>
+                  <div class="tool-main">
+                    <code v-if="row.name" class="tool-name">{{ row.name }}</code>
+                    <span v-if="row.detail" class="tool-detail">{{ row.detail }}</span>
+                  </div>
+                </div>
+              </div>
+            </details>
+          </div>
+          <!-- 思考/工具阶段不渲染空气泡，避免出现「输入中」光标 -->
+          <div
+            v-if="m.role === 'user' || m.content"
+            class="bubble"
+            :class="{ md: m.role === 'assistant' }"
+          >
+            <div
+              v-if="m.role === 'assistant'"
+              class="md-body"
+              v-html="renderMarkdown(m.content)"
+            />
+            <span v-else class="plain">{{ m.content }}</span>
+            <span
+              v-if="
+                loading &&
+                i === messages.length - 1 &&
+                m.role === 'assistant' &&
+                m.content
+              "
+              class="cursor"
+              aria-hidden="true"
+            >|</span>
+          </div>
+          <div v-if="m.options && m.options.length" class="choice-options">
+            <button
+              v-for="item in m.options"
+              :key="item.orderId"
+              type="button"
+              class="choice-card"
+              :class="optionKind(item)"
+              :disabled="readOnly || loading"
+              @click="selectOption(item)"
+            >
+              <template v-if="optionKind(item) === 'order'">
+                <span class="choice-id">{{ item.orderId }}</span>
+                <span class="choice-meta">{{ item.summary }}</span>
+                <span class="choice-price"
+                  >¥{{ item.paid }}<em>券 ¥{{ item.coupon }}</em></span
+                >
+              </template>
+              <template v-else>
+                <span class="choice-id">{{ item.orderId }}</span>
+                <span class="choice-meta">
+                  <strong>{{ item.title || item.summary }}</strong>
+                  <small v-if="item.subtitle">{{ item.subtitle }}</small>
+                </span>
+                <span class="choice-tag">{{ optionKindLabel(item) }}</span>
+              </template>
+            </button>
+          </div>
+        </div>
+      </main>
+
+      <footer v-if="!readOnly" class="composer">
+        <textarea
+          ref="inputRef"
+          v-model="input"
+          rows="2"
+          placeholder="输入问题…"
+          :disabled="loading"
+          @keydown.enter.exact.prevent="send"
+        />
+        <button :disabled="loading || !input.trim()" @click="send">
+          {{ loading ? '…' : '发送' }}
+        </button>
+      </footer>
+      <div v-else class="readonly-bar">此会话为历史记录，仅可查看，不可发送</div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+/**
+ * H5 主界面：未登录 → 登录卡；已登录 → 侧栏会话 + 对话流。
+ * 发问走 streamChat（SSE）；历史会话只读。
+ */
+import { computed, nextTick, onMounted, ref } from 'vue'
+import { fetchChatHistory, fetchChatSessions, streamChat } from './api/chat'
+import {
+  getUser,
+  isLoggedIn,
+  login,
+  logout,
+  register,
+} from './api/auth'
+import { clearChatSession, getChatSession, saveChatSession } from './api/session'
+import { renderMarkdown } from './utils/markdown'
+
+const authed = ref(false)
+const user = ref(null)
+const username = ref('admin')
+const password = ref('admin123')
+const authLoading = ref(false)
+const authError = ref('')
+
+const input = ref('')
+const loading = ref(false)
+const historyLoading = ref(false)
+const sessionsLoading = ref(false)
+const messages = ref([])
+const sessions = ref([])
+const listRef = ref(null)
+const inputRef = ref(null)
+const sessionId = ref('')
+const liveSessionId = ref('')
+const readOnly = ref(false)
+
+const shortSession = computed(() =>
+  sessionId.value ? `${sessionId.value.slice(0, 8)}…` : '',
+)
+
+function refreshAuth() {
+  if (!isLoggedIn()) {
+    authed.value = false
+    user.value = null
+    return false
+  }
+  authed.value = true
+  user.value = getUser()
+  return true
+}
+
+function goLogin() {
+  authed.value = false
+  user.value = null
+  messages.value = []
+  sessions.value = []
+  authError.value = '登录已失效，请重新登录'
+}
+
+function focusInput() {
+  nextTick(() => {
+    inputRef.value?.focus?.()
+  })
+}
+
+/** Cursor 风格：Thought / Thought · 2 */
+function thinkingTitle(trace, segIndex) {
+  const n = (trace || [])
+    .slice(0, segIndex + 1)
+    .filter((s) => s.kind === 'thinking').length
+  return n <= 1 ? 'Thought' : `Thought · ${n}`
+}
+
+/** Cursor 风格：Called 1 tool / Called N tools */
+function actionTitle(seg) {
+  const n = (seg?.items || []).length
+  if (n <= 0) return 'Tools'
+  if (n === 1) return 'Called 1 tool'
+  return `Called ${n} tools`
+}
+
+/** 当前正在推进的轨迹段（最后一段）：折叠时也显示动效省略号 */
+function isTraceSegActive(trace, segIndex) {
+  return Array.isArray(trace) && segIndex === trace.length - 1
+}
+
+/** 解析「调用工具 / 工具返回」行为卡片字段 */
+function parseToolLine(raw) {
+  const text = String(raw || '').trim()
+  const call = text.match(/^调用工具\s+(\S+)(?:\s*[·.]\s*(.*))?$/)
+  if (call) {
+    return {
+      kind: 'call',
+      tag: 'call',
+      name: call[1],
+      detail: (call[2] || '').trim(),
+    }
+  }
+  const ret = text.match(/^工具\s+(\S+)\s+返回(?:：|:)?\s*(.*)$/)
+  if (ret) {
+    return {
+      kind: 'result',
+      tag: 'result',
+      name: ret[1],
+      detail: (ret[2] || '').trim(),
+    }
+  }
+  return { kind: 'misc', tag: 'step', name: '', detail: text }
+}
+
+/** 按 seg 下标写入/追加 ReAct 轨迹段 */
+function upsertTraceSeg(trace, seg, kind, mutate) {
+  const list = [...(trace || [])]
+  while (list.length <= seg) {
+    list.push({ kind: 'thinking', content: '', items: [] })
+  }
+  const cur = { ...list[seg], kind, content: list[seg].content || '', items: [...(list[seg].items || [])] }
+  if (kind === 'thinking' && list[seg].kind !== 'thinking') {
+    cur.content = ''
+    cur.items = []
+  }
+  if (kind === 'actions' && list[seg].kind !== 'actions') {
+    cur.content = ''
+    cur.items = []
+  }
+  mutate(cur)
+  list[seg] = cur
+  return list
+}
+
+function formatSessionTime(raw) {
+  if (!raw) return ''
+  const s = String(raw)
+  // "2026-11-01 16:50:00" → "11-01 16:50"
+  const m = s.match(/(\d{2})-(\d{2})[ T](\d{2}:\d{2})/)
+  return m ? `${m[1]}-${m[2]} ${m[3]}` : s.slice(5, 16)
+}
+
+async function scrollBottom() {
+  await nextTick()
+  if (listRef.value) {
+    listRef.value.scrollTop = listRef.value.scrollHeight
+  }
+}
+
+async function refreshSessions() {
+  sessionsLoading.value = true
+  try {
+    const data = await fetchChatSessions({ days: 7, onNeedLogin: goLogin })
+    sessions.value = data?.sessions || []
+  } catch (e) {
+    if (!authed.value) return
+    console.warn('load sessions failed', e)
+  } finally {
+    sessionsLoading.value = false
+  }
+}
+
+function applyHistoryMessages(list) {
+  messages.value = (list || []).map((m) => {
+    let trace = Array.isArray(m.trace) ? m.trace.map((s) => ({ ...s })) : []
+    if (!trace.length) {
+      // 兼容旧历史：扁平 thinking / actions
+      let thinking = ''
+      let actions = Array.isArray(m.actions) ? m.actions : []
+      if (typeof m.thinking === 'string') {
+        thinking = m.thinking
+      } else if (Array.isArray(m.thinking)) {
+        const toolish = m.thinking.filter(
+          (x) =>
+            typeof x === 'string' &&
+            (x.startsWith('调用工具') || x.startsWith('工具 ')),
+        )
+        if (toolish.length && !actions.length) {
+          actions = toolish
+          thinking = m.thinking.filter((x) => !toolish.includes(x)).join('\n')
+        } else {
+          thinking = m.thinking.join('\n')
+        }
+      }
+      if (thinking) trace.push({ kind: 'thinking', content: thinking, items: [] })
+      if (actions.length) {
+        trace.push({ kind: 'actions', content: '', items: actions })
+      }
+    }
+    return {
+      role: m.role,
+      content: m.content || '',
+      trace,
+      options: Array.isArray(m.options) ? m.options : [],
+    }
+  })
+}
+
+async function loadLiveHistory() {
+  const u = getUser()
+  const local = getChatSession(u?.id)
+  liveSessionId.value = local?.sessionId || ''
+  sessionId.value = liveSessionId.value
+  readOnly.value = false
+  if (!sessionId.value) {
+    messages.value = []
+    return
+  }
+  historyLoading.value = true
+  try {
+    const data = await fetchChatHistory(sessionId.value, { onNeedLogin: goLogin })
+    if (!data?.active || !data.session_id) {
+      clearChatSession()
+      liveSessionId.value = ''
+      sessionId.value = ''
+      messages.value = []
+      return
+    }
+    sessionId.value = data.session_id
+    liveSessionId.value = data.session_id
+    saveChatSession(u?.id, data.session_id)
+    applyHistoryMessages(data.messages)
+    await scrollBottom()
+  } catch (e) {
+    if (!authed.value) return
+    console.warn('load history failed', e)
+  } finally {
+    historyLoading.value = false
+  }
+}
+
+async function openSession(sid) {
+  if (!sid || loading.value) return
+  historyLoading.value = true
+  sessionId.value = sid
+  try {
+    const data = await fetchChatHistory(sid, { view: true, onNeedLogin: goLogin })
+    if (!data?.session_id) {
+      messages.value = []
+      readOnly.value = true
+      return
+    }
+    sessionId.value = data.session_id
+    // 仅「最后一条」且未过期可续聊；其余侧栏会话只读
+    readOnly.value = !data.writable
+    if (data.writable) {
+      liveSessionId.value = data.session_id
+      saveChatSession(user.value?.id, data.session_id)
+    }
+    applyHistoryMessages(data.messages)
+    await scrollBottom()
+    if (!readOnly.value) focusInput()
+  } catch (e) {
+    if (!authed.value) return
+    console.warn('open session failed', e)
+  } finally {
+    historyLoading.value = false
+  }
+}
+
+function startNewChat() {
+  if (loading.value) return
+  readOnly.value = false
+  sessionId.value = ''
+  liveSessionId.value = ''
+  clearChatSession()
+  messages.value = []
+  input.value = ''
+  focusInput()
+}
+
+async function backToLive() {
+  await loadLiveHistory()
+  focusInput()
+}
+
+async function doLogin() {
+  authError.value = ''
+  authLoading.value = true
+  try {
+    await login(username.value.trim(), password.value)
+    refreshAuth()
+    await Promise.all([loadLiveHistory(), refreshSessions()])
+    focusInput()
+  } catch (e) {
+    authError.value = e.message || String(e)
+  } finally {
+    authLoading.value = false
+  }
+}
+
+async function doRegister() {
+  authError.value = ''
+  authLoading.value = true
+  try {
+    await register(username.value.trim(), password.value)
+    refreshAuth()
+    await Promise.all([loadLiveHistory(), refreshSessions()])
+    focusInput()
+  } catch (e) {
+    authError.value = e.message || String(e)
+  } finally {
+    authLoading.value = false
+  }
+}
+
+async function doLogout() {
+  await logout()
+  goLogin()
+  authError.value = ''
+}
+
+function optionKind(item) {
+  const k = (item?.kind || 'order').toLowerCase()
+  return ['order', 'asset', 'seat'].includes(k) ? k : 'order'
+}
+
+function optionKindLabel(item) {
+  const k = optionKind(item)
+  if (k === 'asset') return '设备'
+  if (k === 'seat') return '工位'
+  return ''
+}
+
+async function selectOption(item) {
+  if (readOnly.value || loading.value) return
+  input.value = item.orderId
+  await send()
+}
+
+async function send() {
+  if (readOnly.value) return
+  if (!refreshAuth()) {
+    goLogin()
+    return
+  }
+  const text = input.value.trim()
+  if (!text || loading.value) return
+  messages.value.push({ role: 'user', content: text })
+  input.value = ''
+  messages.value.push({ role: 'assistant', content: '', trace: [] })
+  const assistantIndex = messages.value.length - 1
+  loading.value = true
+  await scrollBottom()
+
+  try {
+    await streamChat(text, {
+      sessionId: sessionId.value || liveSessionId.value || null,
+      onNeedLogin: goLogin,
+      onSession: (payload) => {
+        if (payload.session_id) {
+          sessionId.value = payload.session_id
+          liveSessionId.value = payload.session_id
+          saveChatSession(user.value?.id, payload.session_id)
+        }
+      },
+      onThinking: (delta, seg = 0) => {
+        const msg = messages.value[assistantIndex]
+        if (!msg) return
+        const trace = upsertTraceSeg(msg.trace, seg, 'thinking', (s) => {
+          s.content = (s.content || '') + delta
+        })
+        messages.value[assistantIndex] = { ...msg, trace }
+        scrollBottom()
+      },
+      onAction: (line, seg = 0) => {
+        const msg = messages.value[assistantIndex]
+        if (!msg) return
+        const trace = upsertTraceSeg(msg.trace, seg, 'actions', (s) => {
+          const items = s.items || []
+          if (!items.includes(line)) items.push(line)
+          s.items = items
+        })
+        messages.value[assistantIndex] = { ...msg, trace }
+        scrollBottom()
+      },
+      onToken: (t) => {
+        messages.value[assistantIndex].content += t
+        scrollBottom()
+      },
+      onOptions: (options) => {
+        const msg = messages.value[assistantIndex]
+        if (msg) {
+          messages.value[assistantIndex] = { ...msg, options }
+        }
+        scrollBottom()
+      },
+      onDone: () => {
+        if (sessionId.value) {
+          saveChatSession(user.value?.id, sessionId.value)
+          liveSessionId.value = sessionId.value
+        }
+        refreshSessions()
+      },
+    })
+    if (!messages.value[assistantIndex].content) {
+      messages.value[assistantIndex].content = '（未收到回复，请重试）'
+    }
+  } catch (e) {
+    if (!authed.value) return
+    const cur = messages.value[assistantIndex]?.content
+    if (messages.value[assistantIndex]) {
+      messages.value[assistantIndex].content = cur || `请求失败：${e.message || e}`
+    }
+  } finally {
+    loading.value = false
+    await scrollBottom()
+    focusInput()
+  }
+}
+
+onMounted(async () => {
+  if (refreshAuth()) {
+    await Promise.all([loadLiveHistory(), refreshSessions()])
+    focusInput()
+  }
+})
+</script>
