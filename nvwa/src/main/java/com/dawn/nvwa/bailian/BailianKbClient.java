@@ -138,7 +138,7 @@ public class BailianKbClient {
         }
 
         // 第二步：严格只用租约 param.headers（含 Content-Type / x-bailian-extra）。
-        // 切勿再附带 multipart 的 Content-Type（如 text/markdown），否则 OSS 预签名
+        // 切勿再附带 multipart 的 Content-Type（如 text/markdown），否则 OxSS 预签名
         // StringToSign 对不上 → 403 SignatureDoesNotMatch。
         HttpRequest.Builder putBuilder = HttpRequest.newBuilder(URI.create(uploadUrl))
                 .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes));
