@@ -2,7 +2,7 @@
 
 表 chat_message：
   - 一轮对话同一 turn_id 写两行（role=user / role=assistant）
-  - 拉历史按 user_id + session_id，最近 N 轮（chat_context_turns * 2 行）
+  - 拉历史按 userid（UUID）+ session_id，最近 N 轮（chat_context_turns * 2 行）
 
 Agent._load_history / _persist 只依赖本模块，不直接写 SQL。
 """
@@ -25,7 +25,7 @@ logger = logging.getLogger("brain.db")
 
 @dataclass
 class ChatTurnRecord:
-    user_id: int
+    userid: str
     session_id: str
     turn_id: str
     question: str
@@ -77,7 +77,7 @@ def ping() -> bool:
 
 def fetch_session_messages(
     session_id: str,
-    user_id: int,
+    userid: str,
     limit_turns: int | None = None,
 ) -> list[dict[str, Any]]:
     """按用户+会话拉取最近上下文，时间正序（先 DESC limit 再 reverse）。"""
@@ -86,35 +86,35 @@ def fetch_session_messages(
     sql = """
         SELECT role, content, model, created_at
         FROM chat_message
-        WHERE session_id = %s AND user_id = %s AND role IN ('user', 'assistant')
+        WHERE session_id = %s AND userid = %s AND role IN ('user', 'assistant')
         ORDER BY id DESC
         LIMIT %s
     """
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (session_id, user_id, limit))
+            cur.execute(sql, (session_id, userid, limit))
             rows = cur.fetchall() or []
     rows.reverse()
     return rows
 
 
-def fetch_session_last_activity(session_id: str, user_id: int) -> Any | None:
+def fetch_session_last_activity(session_id: str, userid: str) -> Any | None:
     """该用户在该问答 session 下最近一条消息时间；无消息返回 None。"""
     sql = """
         SELECT MAX(created_at) AS last_at
         FROM chat_message
-        WHERE session_id = %s AND user_id = %s
+        WHERE session_id = %s AND userid = %s
     """
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (session_id, user_id))
+            cur.execute(sql, (session_id, userid))
             row = cur.fetchone() or {}
     return row.get("last_at")
 
 
 def fetch_session_history(
     session_id: str,
-    user_id: int,
+    userid: str,
     *,
     limit: int = 200,
 ) -> list[dict[str, Any]]:
@@ -122,18 +122,18 @@ def fetch_session_history(
     sql = """
         SELECT role, content, created_at, meta_json
         FROM chat_message
-        WHERE session_id = %s AND user_id = %s AND role IN ('user', 'assistant')
+        WHERE session_id = %s AND userid = %s AND role IN ('user', 'assistant')
         ORDER BY id ASC
         LIMIT %s
     """
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (session_id, user_id, max(limit, 2)))
+            cur.execute(sql, (session_id, userid, max(limit, 2)))
             return list(cur.fetchall() or [])
 
 
 def fetch_recent_sessions(
-    user_id: int,
+    userid: str,
     *,
     days: int = 7,
     limit: int = 50,
@@ -150,7 +150,7 @@ def fetch_recent_sessions(
           (
             SELECT m.content
             FROM chat_message m
-            WHERE m.user_id = %s
+            WHERE m.userid = %s
               AND m.session_id = s.session_id
               AND m.role = 'user'
             ORDER BY m.id ASC
@@ -159,7 +159,7 @@ def fetch_recent_sessions(
         FROM (
           SELECT session_id, MAX(created_at) AS last_at
           FROM chat_message
-          WHERE user_id = %s AND created_at >= %s
+          WHERE userid = %s AND created_at >= %s
           GROUP BY session_id
         ) s
         ORDER BY s.last_at DESC
@@ -167,29 +167,29 @@ def fetch_recent_sessions(
     """
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (user_id, user_id, since, max(limit, 1)))
+            cur.execute(sql, (userid, userid, since, max(limit, 1)))
             return list(cur.fetchall() or [])
 
 
-def user_owns_session(session_id: str, user_id: int) -> bool:
+def user_owns_session(session_id: str, userid: str) -> bool:
     sql = """
         SELECT 1 AS ok
         FROM chat_message
-        WHERE session_id = %s AND user_id = %s
+        WHERE session_id = %s AND userid = %s
         LIMIT 1
     """
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (session_id, user_id))
+            cur.execute(sql, (session_id, userid))
             row = cur.fetchone()
             return bool(row)
 
 
-def is_chat_session_active(session_id: str, user_id: int) -> bool:
+def is_chat_session_active(session_id: str, userid: str) -> bool:
     """无历史可续用；有历史则看最近活跃是否在 TTL 内。"""
     from datetime import datetime, timedelta
 
-    last_at = fetch_session_last_activity(session_id, user_id)
+    last_at = fetch_session_last_activity(session_id, userid)
     if last_at is None:
         return True
     ttl = timedelta(minutes=max(settings.chat_session_ttl_minutes, 1))
@@ -199,7 +199,7 @@ def is_chat_session_active(session_id: str, user_id: int) -> bool:
     return (now - last_at) <= ttl
 
 
-def is_latest_session_for_user(session_id: str, user_id: int) -> bool:
+def is_latest_session_for_user(session_id: str, userid: str) -> bool:
     """是否为该用户「最后一条」会话（按最近消息时间）。只有这条才允许侧栏续聊。"""
     sid = (session_id or "").strip()
     if not sid:
@@ -207,14 +207,14 @@ def is_latest_session_for_user(session_id: str, user_id: int) -> bool:
     sql = """
         SELECT session_id
         FROM chat_message
-        WHERE user_id = %s
+        WHERE userid = %s
         GROUP BY session_id
         ORDER BY MAX(created_at) DESC
         LIMIT 1
     """
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(sql, (user_id,))
+            cur.execute(sql, (userid,))
             row = cur.fetchone()
             if not row:
                 return False
@@ -225,7 +225,7 @@ def save_turn(record: ChatTurnRecord) -> None:
     meta_json = json.dumps(record.meta or {}, ensure_ascii=False)
     sql = """
         INSERT INTO chat_message
-          (user_id, session_id, turn_id, role, content, model,
+          (userid, session_id, turn_id, role, content, model,
            prompt_tokens, completion_tokens, total_tokens, latency_ms, meta_json)
         VALUES
           (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
@@ -235,7 +235,7 @@ def save_turn(record: ChatTurnRecord) -> None:
             cur.execute(
                 sql,
                 (
-                    record.user_id,
+                    record.userid,
                     record.session_id,
                     record.turn_id,
                     "user",
@@ -251,7 +251,7 @@ def save_turn(record: ChatTurnRecord) -> None:
             cur.execute(
                 sql,
                 (
-                    record.user_id,
+                    record.userid,
                     record.session_id,
                     record.turn_id,
                     "assistant",

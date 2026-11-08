@@ -232,7 +232,7 @@ def collect_tools() -> list[Any]:
     return tools
 
 
-def ensure_session_id(session_id: str | None, user_id: int | None = None) -> str:
+def ensure_session_id(session_id: str | None, userid: str | None = None) -> str:
     """有非空且仍在闲置 TTL 内的 session_id 则沿用；否则新建 uuid.hex。
 
     问答 session 与登录 JWT 无关；闲置超时由 chat_session_ttl_minutes 控制。
@@ -240,15 +240,15 @@ def ensure_session_id(session_id: str | None, user_id: int | None = None) -> str
     sid = session_id.strip() if session_id and session_id.strip() else ""
     if not sid:
         return uuid.uuid4().hex
-    if user_id is None:
+    if userid is None:
         return sid
     try:
-        if chat_db.is_chat_session_active(sid, user_id):
+        if chat_db.is_chat_session_active(sid, userid):
             return sid
     except Exception as exc:  # noqa: BLE001
         logger.warning("check session active failed: %s", exc)
         return sid
-    logger.info("chat session expired | session_id=%s | user_id=%s", sid, user_id)
+    logger.info("chat session expired | session_id=%s | userid=%s", sid, userid)
     return uuid.uuid4().hex
 
 
@@ -347,13 +347,13 @@ class DawnAgent:
         self._tool_map = {t.name: t for t in self.tools}
         self._graph = self._build_react_graph()
 
-    def _load_history(self, session_id: str, user_id: int) -> list[Any]:
+    def _load_history(self, session_id: str, userid: str) -> list[Any]:
         """从 MySQL 拉本会话历史，转成 LangChain Message。
 
-        必须带 user_id，避免不同用户共用同一 session_id 时串号。
+        必须带 userid，避免不同用户共用同一 session_id 时串号。
         """
         try:
-            rows = chat_db.fetch_session_messages(session_id, user_id=user_id)
+            rows = chat_db.fetch_session_messages(session_id, userid=userid)
         except Exception as exc:  # noqa: BLE001
             logger.warning("load history failed: %s", exc)
             return []
@@ -367,25 +367,42 @@ class DawnAgent:
                 history.append(AIMessage(content=content))
         return history
 
-    def _input_messages(self, message: str, session_id: str, user_id: int) -> list[Any]:
+    def _input_messages(
+        self, message: str, session_id: str, userid: str
+    ) -> list[Any]:
         """组装 create_agent 输入（不含主 System：由 system_prompt 注入）。
 
-        形状：[历史 Human/AI...] + [可选退款状态提示] + [本轮 HumanMessage]
+        形状：[历史 Human/AI...] + [可选知识/记忆/退款提示] + [本轮 HumanMessage]
+
+        userid：用户 ID（UUID），历史隔离与百炼记忆同一键。
         """
+        # 延迟 import：避免 agent ↔ inject 循环依赖（≈ 方法内再拿 Bean）
+        from app.agent.context_inject import build_retrieval_hints
         from app.agent.skills import refund_flow_hint
 
-        history = self._load_history(session_id, user_id)
-        hint = refund_flow_hint(session_id)
+        # 1) 历史轮次（MySQL）→ HumanMessage / AIMessage 列表
+        history = self._load_history(session_id, userid)
+        # [*history] ≈ new ArrayList<>(history)：浅拷贝，后面 append 不影响原 list
         msgs: list[Any] = [*history]
-        if hint:
+
+        # 2) 百炼双路召回 → 每段 hint 变成一条 SystemMessage（关键注入点）
+        #    空列表时 for 不执行 = 无知识/记忆上下文，LLM 仍可答
+        for hint in build_retrieval_hints(userid=userid, message=message):
             msgs.append(SystemMessage(content=hint))
+
+        # 3) 退款状态机提示（与百炼无关；有进行中的退款才非空）
+        refund_hint = refund_flow_hint(session_id)
+        if refund_hint:
+            msgs.append(SystemMessage(content=refund_hint))
+
+        # 4) 本轮用户原话必须在最后（模型「当前问题」）
         msgs.append(HumanMessage(content=message))
         return msgs
 
     def _persist(
         self,
         *,
-        user_id: int,
+        userid: str,
         session_id: str,
         turn_id: str,
         question: str,
@@ -403,7 +420,7 @@ class DawnAgent:
         try:
             chat_db.save_turn(
                 ChatTurnRecord(
-                    user_id=user_id,
+                    userid=userid,
                     session_id=session_id,
                     turn_id=turn_id,
                     question=question,
@@ -429,24 +446,35 @@ class DawnAgent:
         except Exception as exc:  # noqa: BLE001
             logger.exception("persist failed: %s", exc)
 
-    def _mock_messages(self, message: str, session_id: str, user_id: int) -> list[Any]:
-        """Mock / 无图路径：需要自己带上 SystemMessage。"""
-        history = self._load_history(session_id, user_id)
-        return [
-            SystemMessage(content=SYSTEM_PROMPT),
-            *history,
-            HumanMessage(content=message),
-        ]
+    def _mock_messages(
+        self, message: str, session_id: str, userid: str
+    ) -> list[Any]:
+        """Mock / 无图路径：需要自己带上 SystemMessage。
+
+        与 _input_messages 的差别：
+          create_agent 图会自动塞主 system_prompt；
+          Mock 路径没有图，所以这里手动把 SYSTEM_PROMPT 放第一条。
+        百炼召回逻辑与正式路径相同（同样走 build_retrieval_hints）。
+        """
+        from app.agent.context_inject import build_retrieval_hints
+
+        history = self._load_history(session_id, userid)
+        # 主人设 + 历史 + 知识/记忆 hint + 本轮用户话
+        msgs: list[Any] = [SystemMessage(content=SYSTEM_PROMPT), *history]
+        for hint in build_retrieval_hints(userid=userid, message=message):
+            msgs.append(SystemMessage(content=hint))
+        msgs.append(HumanMessage(content=message))
+        return msgs
 
     def ask(
         self,
         message: str,
         session_id: str | None = None,
         *,
-        user_id: int,
+        userid: str,
     ) -> tuple[str, str, dict[str, int]]:
         """同步问答：跑完整个 ReAct 再返回 (answer, session_id, usage)。"""
-        sid = ensure_session_id(session_id, user_id)
+        sid = ensure_session_id(session_id, userid)
         turn_id = uuid.uuid4().hex
         started = time.time()
         prompt_tokens = 0
@@ -456,7 +484,7 @@ class DawnAgent:
 
         if self._graph is None:
             # Mock：一次 invoke，无工具循环
-            assembled = self._mock_messages(message, sid, user_id)
+            assembled = self._mock_messages(message, sid, userid)
             result = self.llm.invoke(assembled, config=cfg)
             answer = getattr(result, "content", str(result))
             prompt_tokens, completion_tokens, total_tokens = _usage_from_response(result)
@@ -466,7 +494,7 @@ class DawnAgent:
                 total_tokens = prompt_tokens + completion_tokens
         else:
             # ReAct：图内部可能多次调模型 / 工具；最终 messages 里找最后一条正文 AI
-            input_msgs = self._input_messages(message, sid, user_id)
+            input_msgs = self._input_messages(message, sid, userid)
             result = self._graph.invoke({"messages": input_msgs}, config=cfg)
             out_msgs = result.get("messages") or []
             answer = _last_ai_text(out_msgs)
@@ -483,7 +511,7 @@ class DawnAgent:
 
         latency_ms = int((time.time() - started) * 1000)
         self._persist(
-            user_id=user_id,
+            userid=userid,
             session_id=sid,
             turn_id=turn_id,
             question=message,
@@ -493,6 +521,10 @@ class DawnAgent:
             total_tokens=total_tokens,
             latency_ms=latency_ms,
         )
+        # 落库后异步沉淀记忆：线程池 fire-and-forget，不挡返回
+        from app.agent.context_inject import schedule_persist_memory
+
+        schedule_persist_memory(userid=userid, question=message, answer=answer)
         return answer, sid, {
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
@@ -504,18 +536,18 @@ class DawnAgent:
         message: str,
         session_id: str | None = None,
         *,
-        user_id: int,
+        userid: str,
     ) -> Iterator[str]:
         """同步流式兜底（非主路径）。有 ReAct 图时退化为 ask 后整段 yield。"""
-        sid = ensure_session_id(session_id, user_id)
+        sid = ensure_session_id(session_id, userid)
         if self._graph is None:
-            messages = self._mock_messages(message, sid, user_id)
+            messages = self._mock_messages(message, sid, userid)
             for chunk in self.llm.stream(messages, config=_run_config()):
                 text = getattr(chunk, "content", None) or ""
                 if text:
                     yield text
             return
-        answer, _, _ = self.ask(message, sid, user_id=user_id)
+        answer, _, _ = self.ask(message, sid, userid=userid)
         yield answer
 
 
@@ -546,40 +578,14 @@ async def astream_chat(
     message: str,
     session_id: str | None = None,
     *,
-    user_id: int,
+    userid: str,
 ) -> AsyncIterator[dict[str, Any]]:
     """流式问答主入口 —— 只产出「事件 dict」，不碰 HTTP。
-
-    ========================================================================
-    给 Java 同学：先建立这张图，再往下看代码
-    ========================================================================
-
-    调用方：api/chat.py 的 chat_stream
-      ≈ @RestController 里 for (event : astreamChat(...)) sse.send(event)
-      本方法 ≈ Service；chat_stream ≈ Controller 把 dict 包成 SSE 帧
-
-    谁在跑：
-      ┌─ 外层 create_agent（LangGraph）─────────────────────────────┐
-      │  工具菜单只有 5 个技能：refund / askCompetitor / …            │
-      │  模型说「调 refund」→ 执行 skills.refund → 结果再喂回模型     │
-      │  这层吐出的 chunk 我们在下面 while 里拆成 thinking/action/token│
-      └──────────────────────────────────────────────────────────────┘
-              │ refund 内部还会再开「父 agent / 子 agent」
-              │ 它们的步骤进 trace 队列（begin_nested_trace）
-              ▼
-      _flush_nested() 定时把队列里的步骤也推成 thinking/action
-
-    前端一屏对应关系（Cursor 风格）：
-      Thought 框  ←── type=thinking（可多段，用 seg 区分）
-      工具卡片    ←── type=action
-      助手气泡    ←── type=token 拼起来
-      订单卡片    ←── type=options（退款 list 成功后才有）
-      本轮结束    ←── type=done
 
     参数：
       message     用户本轮输入
       session_id  可空；空则新建。续聊时前端带上
-      user_id     登录用户，历史按 user+session 隔离
+      userid      用户 ID（UUID）；历史与记忆均按此隔离
 
     返回：AsyncIterator ≈ Java 的流式 Iterator / Flux，每来一个 dict 就推一帧 SSE
     """
@@ -593,7 +599,7 @@ async def astream_chat(
     # agent ≈ 进程内单例 Service（里面挂着 LLM + 工具图）
     agent = get_agent()
     # 没有 session 就新建；有则校验归属后沿用（≈ ThreadLocal 会话号）
-    sid = ensure_session_id(session_id, user_id)
+    sid = ensure_session_id(session_id, userid)
     # 全局挂上本轮 session：refund 在别的线程里跑时靠它读 pending，
     # 不要信模型自己编的 session_id 参数
     set_current_session_id(sid)
@@ -606,6 +612,13 @@ async def astream_chat(
 
     # 第一帧：告诉前端「用这个 session 续聊」
     yield {"type": "session", "session_id": sid, "turn_id": turn_id}
+    # 诚实进度：首包 thinking 前的空白期，让前端立刻画出阶段文案
+    yield {
+        "type": "status",
+        "phase": "preparing",
+        "message": "正在准备上下文…",
+    }
+    await asyncio.sleep(0)
 
     # ---------- 本轮内存状态（方法结束就丢，持久化靠后面 _persist）----------
     parts: list[str] = []  # 用户可见正文的碎 token，最后 "".join → answer
@@ -679,11 +692,26 @@ async def astream_chat(
                 await asyncio.sleep(0)
 
     try:
-        # ========== ② 跑模型：两条分支 ==========
+        # ========== ② 组输入（含百炼双路召回）+ 跑模型 ==========
+        # 先推 retrieving，再 to_thread 组消息，避免同步 HTTP 堵住 SSE 刷帧
+        yield {
+            "type": "status",
+            "phase": "retrieving",
+            "message": "正在检索知识与记忆…",
+        }
+        await asyncio.sleep(0)
+
         if agent._graph is None:
             # —— 分支 A：没有 ReAct 图（Mock / 没配好工具）——
-            # 直接对 LLM 流式，没有「调工具」这一环
-            input_msgs = agent._mock_messages(message, sid, user_id)
+            input_msgs = await asyncio.to_thread(
+                agent._mock_messages, message, sid, userid
+            )
+            yield {
+                "type": "status",
+                "phase": "generating",
+                "message": "正在思考…",
+            }
+            await asyncio.sleep(0)
             async for chunk in agent.llm.astream(input_msgs, config=cfg):
                 reason = _chunk_reasoning(chunk)
                 evt = _emit_thinking(reason) if reason else None
@@ -711,7 +739,15 @@ async def astream_chat(
             #   ③ 等到了 → 处理这一包（思考/调工具/工具返回/正文）→ 再挂下一包
             # 类比 Java：CompletableFuture + 短超时 poll，中间穿插 drain 另一个队列。
             #
-            input_msgs = agent._input_messages(message, sid, user_id)
+            input_msgs = await asyncio.to_thread(
+                agent._input_messages, message, sid, userid
+            )
+            yield {
+                "type": "status",
+                "phase": "generating",
+                "message": "正在思考…",
+            }
+            await asyncio.sleep(0)
             # agen = 异步迭代器；每次 next 拿到一条模型或工具消息 chunk
             agen = agent._graph.astream(
                 {"messages": input_msgs},
@@ -867,7 +903,7 @@ async def astream_chat(
             options = consume_workplace_options_for_emit(sid)
         # 同一 turn_id 写 user + assistant 两行；options/segments 进 meta 供历史回放
         agent._persist(
-            user_id=user_id,
+            userid=userid,
             session_id=sid,
             turn_id=turn_id,
             question=message,
@@ -881,6 +917,10 @@ async def astream_chat(
             segments=segments,
             options=options,
         )
+        # SSE：落库后异步写记忆，立刻继续发 options / done
+        from app.agent.context_inject import schedule_persist_memory
+
+        schedule_persist_memory(userid=userid, question=message, answer=answer)
         if options:
             yield {"type": "options", "options": options}
         # 最后一帧：前端关 loading、刷会话列表

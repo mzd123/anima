@@ -1,9 +1,9 @@
-.PHONY: setup run-brain run-limbs run-senses run-mysql lint test verify help
+.PHONY: setup run-brain run-limbs run-senses run-nvwa run-nvwa-web run-mysql lint test verify help
 
 ROOT := $(shell pwd)
 
 help:
-	@echo "Dawn targets: setup | run-mysql | run-brain | run-limbs | run-senses | lint | test | verify"
+	@echo "Dawn targets: setup | run-mysql | run-brain | run-limbs | run-senses | run-nvwa | run-nvwa-web | lint | test | verify"
 
 setup:
 	@bash harness/scripts/setup-env.sh
@@ -19,6 +19,12 @@ run-limbs:
 
 run-senses:
 	@bash harness/scripts/start-senses.sh
+
+run-nvwa:
+	@bash harness/scripts/start-nvwa.sh
+
+run-nvwa-web:
+	@bash harness/scripts/start-nvwa-web.sh
 
 lint:
 	@bash scripts/lint.sh

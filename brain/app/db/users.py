@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from typing import Any
 
 from app.core.security import hash_password, verify_password
@@ -10,12 +11,14 @@ from app.db.mysql import get_conn
 
 logger = logging.getLogger("brain.db.users")
 
+_USER_COLS = "id, userid, username, password_hash, display_name, status"
+
 
 def get_by_username(username: str) -> dict[str, Any] | None:
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, username, password_hash, display_name, status FROM user WHERE username=%s LIMIT 1",
+                f"SELECT {_USER_COLS} FROM user WHERE username=%s LIMIT 1",
                 (username,),
             )
             return cur.fetchone()
@@ -25,22 +28,33 @@ def get_by_id(user_id: int) -> dict[str, Any] | None:
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, username, display_name, status FROM user WHERE id=%s LIMIT 1",
+                f"SELECT {_USER_COLS} FROM user WHERE id=%s LIMIT 1",
                 (user_id,),
+            )
+            return cur.fetchone()
+
+
+def get_by_userid(userid: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"SELECT {_USER_COLS} FROM user WHERE userid=%s LIMIT 1",
+                (userid,),
             )
             return cur.fetchone()
 
 
 def create_user(username: str, password: str, display_name: str | None = None) -> dict[str, Any]:
     pwd = hash_password(password)
+    userid = str(uuid.uuid4())
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO user (username, password_hash, display_name, status)
-                VALUES (%s, %s, %s, 1)
+                INSERT INTO user (userid, username, password_hash, display_name, status)
+                VALUES (%s, %s, %s, %s, 1)
                 """,
-                (username, pwd, display_name or username),
+                (userid, username, pwd, display_name or username),
             )
             user_id = cur.lastrowid
     user = get_by_id(int(user_id))
@@ -56,7 +70,7 @@ def authenticate(username: str, password: str) -> dict[str, Any] | None:
     if not verify_password(password, user["password_hash"]):
         return None
     return {
-        "id": int(user["id"]),
+        "userid": str(user["userid"]),
         "username": user["username"],
         "display_name": user.get("display_name") or user["username"],
     }

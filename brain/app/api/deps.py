@@ -3,8 +3,8 @@
 对话、/me、logout 等路由通过 Depends(get_current_user) 注入当前用户：
   1. 解析 Authorization: Bearer <token>
   2. 查表 auth_token（未过期、未 revoked）
-  3. 查表 user（status=1）
-  4. 返回 {id, username, display_name, token}
+  3. 查表 user（status=1），按 userid（UUID）定位
+  4. 返回 {userid, username, display_name, token}
 
 凭证落库而非无状态 JWT，因此 logout 可主动作废。
 日志：只打 [鉴权] → in / ← out。
@@ -61,11 +61,12 @@ def get_current_user(
             detail="凭证无效或已过期，请重新登录",
         )
 
-    user = user_db.get_by_id(int(row["user_id"]))
+    userid = str(row.get("userid") or "").strip()
+    user = user_db.get_by_userid(userid) if userid else None
     if not user or int(user.get("status") or 0) != 1:
         logger.warning(
-            "[鉴权] ← out | fail=用户不存在或禁用 | user_id=%s",
-            row.get("user_id"),
+            "[鉴权] ← out | fail=用户不存在或禁用 | userid=%s",
+            userid,
         )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -73,12 +74,12 @@ def get_current_user(
         )
 
     logger.info(
-        "[鉴权] ← out | ok | user_id=%s username=%s",
-        user["id"],
+        "[鉴权] ← out | ok | userid=%s username=%s",
+        user["userid"],
         user["username"],
     )
     return {
-        "id": int(user["id"]),
+        "userid": str(user["userid"]),
         "username": user["username"],
         "display_name": user.get("display_name") or user["username"],
         # 原串留给 logout 做 revoke（不要只回脱敏值）

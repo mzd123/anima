@@ -5,7 +5,7 @@
 助手气泡支持 Markdown（标题/列表/代码块/表格等）；用户气泡为纯文本。
 
 进页后按问答 `session_id` 拉历史（`GET /api/chat/history`）。问答 session 与登录 JWT 无关，闲置 30 分钟过期。
-左侧近 7 天会话列表（`GET /api/chat/sessions`）；点进为只读回放。流式分层：`thinking`（模型推理）、`action`（工具步骤）、`token`（最终回答）；历史 meta 可回放。
+左侧近 7 天会话列表（`GET /api/chat/sessions`）；点进为只读回放。流式分层：`status`（首包前进度）→ `thinking`（模型推理）→ `action`（工具步骤）→ `token`（最终回答）；历史 meta 可回放。
 
 ## 运行
 

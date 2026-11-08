@@ -16,12 +16,15 @@
 
 ```
 app/
-  api/       # FastAPI 路由
-  agent/     # LangChain Agent 编排
-  tools/     # HTTP 等本地工具
-  mcp/       # MCP 客户端适配（对接 limbs）
-  core/      # 配置
+  api/            # FastAPI 路由
+  agent/          # LangChain Agent 编排 + context_inject（KB/记忆）
+  integrations/   # 百炼知识库 Retrieve、记忆库 add/search
+  tools/          # HTTP 等本地工具
+  mcp/            # MCP 客户端适配（对接 limbs）
+  core/           # 配置（含双 Key）
 ```
+
+正式 FAQ/手册：对话前对百炼文档知识库 Retrieve；用户记忆：百炼记忆库。运营上传走 `nvwa`。
 
 ## 运行
 

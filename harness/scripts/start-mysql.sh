@@ -47,5 +47,17 @@ FLUSH PRIVILEGES;
 SQL
 
 mysql -h 127.0.0.1 -udawn -pdawn123 dawn < "$SCHEMA"
-mysql -h 127.0.0.1 -udawn -pdawn123 -e "SHOW TABLES FROM dawn; DESCRIBE dawn.chat_message;"
+MIGRATE_KB="$ROOT/brain/sql/migrate_kb_meta.sql"
+if [[ -f "$MIGRATE_KB" ]]; then
+  mysql -h 127.0.0.1 -udawn -pdawn123 dawn < "$MIGRATE_KB" || true
+fi
+MIGRATE_USERID="$ROOT/brain/sql/migrate_user_userid.sql"
+if [[ -f "$MIGRATE_USERID" ]]; then
+  mysql -h 127.0.0.1 -udawn -pdawn123 dawn < "$MIGRATE_USERID" || true
+fi
+MIGRATE_IDENTITY="$ROOT/brain/sql/migrate_userid_as_identity.sql"
+if [[ -f "$MIGRATE_IDENTITY" ]]; then
+  mysql -h 127.0.0.1 -udawn -pdawn123 dawn < "$MIGRATE_IDENTITY" || true
+fi
+mysql -h 127.0.0.1 -udawn -pdawn123 -e "SHOW TABLES FROM dawn; DESCRIBE dawn.user; DESCRIBE dawn.chat_message; DESCRIBE dawn.auth_token;"
 echo "[mysql] ready  user=dawn  password=dawn123  db=dawn  port=3306"

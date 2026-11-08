@@ -167,11 +167,10 @@ def chat(
     user: Annotated[dict, Depends(get_current_user)],
 ) -> ChatResponse:
     """同步问答：等 ReAct 整轮跑完再返回 JSON（联调 / 非 SSE 客户端）。"""
-    # user["id"] 写入 chat_message.user_id，并用于按用户隔离会话历史
     answer, session_id, usage = get_agent().ask(
         req.message,
         req.session_id,
-        user_id=user["id"],
+        userid=user["userid"],
     )
     return ChatResponse(
         answer=answer,
@@ -188,7 +187,7 @@ def chat_sessions(
 ) -> ChatSessionListResponse:
     """近 N 天会话列表；标题为该 session 第一条用户输入。"""
     try:
-        rows = chat_db.fetch_recent_sessions(user["id"], days=days)
+        rows = chat_db.fetch_recent_sessions(user["userid"], days=days)
     except Exception:
         logger.exception("list sessions failed")
         return ChatSessionListResponse(sessions=[])
@@ -234,15 +233,15 @@ def chat_history(
         )
     try:
         if view:
-            if not chat_db.user_owns_session(sid, user["id"]):
+            if not chat_db.user_owns_session(sid, user["userid"]):
                 return ChatHistoryResponse(
                     session_id=None, active=False, writable=False, messages=[]
                 )
-            active = chat_db.is_chat_session_active(sid, user["id"])
-            latest = chat_db.is_latest_session_for_user(sid, user["id"])
+            active = chat_db.is_chat_session_active(sid, user["userid"])
+            latest = chat_db.is_latest_session_for_user(sid, user["userid"])
             writable = bool(active and latest)
         else:
-            active = chat_db.is_chat_session_active(sid, user["id"])
+            active = chat_db.is_chat_session_active(sid, user["userid"])
             if not active:
                 return ChatHistoryResponse(
                     session_id=None, active=False, writable=False, messages=[]
@@ -254,7 +253,7 @@ def chat_history(
             session_id=None, active=False, writable=False, messages=[]
         )
     try:
-        rows = chat_db.fetch_session_history(sid, user["id"])
+        rows = chat_db.fetch_session_history(sid, user["userid"])
     except Exception:
         logger.exception("history fetch failed")
         return ChatHistoryResponse(
@@ -291,7 +290,7 @@ async def chat_stream(
     req: ChatRequest,
     user: Annotated[dict, Depends(get_current_user)],
 ):
-    """流式问答：SSE 推送 session | thinking | action | token | options | done。"""
+    """流式问答：SSE 推送 session | status | thinking | action | token | options | done。"""
 
     async def event_gen():
         """把 Agent 内部 dict 事件转成 SSE 帧：event 名 + data(JSON 字符串)。"""
@@ -299,7 +298,7 @@ async def chat_stream(
             async for evt in astream_chat(
                 req.message,
                 req.session_id,
-                user_id=user["id"],
+                userid=user["userid"],
             ):
                 etype = evt.get("type")
                 if etype == "session":
@@ -310,6 +309,18 @@ async def chat_stream(
                             {
                                 "session_id": evt["session_id"],
                                 "turn_id": evt["turn_id"],
+                            },
+                            ensure_ascii=False,
+                        ),
+                    }
+                elif etype == "status":
+                    # 首包 thinking 前的诚实进度：preparing / retrieving / generating
+                    yield {
+                        "event": "status",
+                        "data": json.dumps(
+                            {
+                                "phase": evt.get("phase") or "",
+                                "message": evt.get("message") or "",
                             },
                             ensure_ascii=False,
                         ),

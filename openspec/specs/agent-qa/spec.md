@@ -19,10 +19,17 @@
 
 系统 SHALL 提供 SSE 接口 `GET` 或 `POST /api/chat/stream`，以 `text/event-stream` 推送增量 token。
 
+流式过程中，在首包 `thinking`/`token` 之前，SHALL 推送 `status` 事件表达诚实进度（如 `preparing` / `retrieving` / `generating`），避免客户端长时间空白。
+
 #### Scenario: Streaming tokens
 
 - WHEN 客户端订阅 stream
 - THEN 至少收到 `token` 事件，并以 `done` 事件结束
+
+#### Scenario: Status before first thinking
+
+- WHEN 一轮流式开始且尚未产出模型思考增量
+- THEN 客户端可先收到 `status`（含 `phase` 与可读 `message`），用于 Thought 占位文案
 
 ### Requirement: Tooling
 
@@ -35,10 +42,16 @@ Agent SHALL 能调用：
 
 技能按工具说明被选中。读原始页、提交退款、拉取日志堆栈发生在技能内部，不出现在 chat 的工具列表里。
 
+正式 FAQ/手册知识由百炼文档知识库 Retrieve 注入（见 `openspec/specs/kb-memory/spec.md`），不依赖 `limbs` 本地 FAQ。
+
 #### Scenario: MCP tool available
 
 - WHEN MCP Server 可达且注册了工具
 - THEN Agent 在需要时可通过 MCP 客户端调用该工具
+
+### Requirement: Bailian context injection
+
+对话前 `brain` SHALL 尝试召回知识库切片与用户记忆并注入 system；详见 `kb-memory` 规格。
 
 ### Requirement: Frontend display
 

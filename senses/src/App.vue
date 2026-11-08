@@ -271,8 +271,12 @@ function focusInput() {
   })
 }
 
-/** Cursor 风格：Thought / Thought · 2 */
+/** Cursor 风格：Thought / Thought · 2；尚无推理内容时展示后端 status 文案 */
 function thinkingTitle(trace, segIndex) {
+  const seg = (trace || [])[segIndex]
+  if (seg?.statusLabel && !(seg.content || '').trim()) {
+    return seg.statusLabel
+  }
   const n = (trace || [])
     .slice(0, segIndex + 1)
     .filter((s) => s.kind === 'thinking').length
@@ -402,7 +406,7 @@ function applyHistoryMessages(list) {
 
 async function loadLiveHistory() {
   const u = getUser()
-  const local = getChatSession(u?.id)
+  const local = getChatSession(u?.userid)
   liveSessionId.value = local?.sessionId || ''
   sessionId.value = liveSessionId.value
   readOnly.value = false
@@ -422,7 +426,7 @@ async function loadLiveHistory() {
     }
     sessionId.value = data.session_id
     liveSessionId.value = data.session_id
-    saveChatSession(u?.id, data.session_id)
+    saveChatSession(u?.userid, data.session_id)
     applyHistoryMessages(data.messages)
     await scrollBottom()
   } catch (e) {
@@ -449,7 +453,7 @@ async function openSession(sid) {
     readOnly.value = !data.writable
     if (data.writable) {
       liveSessionId.value = data.session_id
-      saveChatSession(user.value?.id, data.session_id)
+      saveChatSession(user.value?.userid, data.session_id)
     }
     applyHistoryMessages(data.messages)
     await scrollBottom()
@@ -555,13 +559,28 @@ async function send() {
         if (payload.session_id) {
           sessionId.value = payload.session_id
           liveSessionId.value = payload.session_id
-          saveChatSession(user.value?.id, payload.session_id)
+          saveChatSession(user.value?.userid, payload.session_id)
         }
+      },
+      onStatus: (payload) => {
+        const msg = messages.value[assistantIndex]
+        if (!msg) return
+        const label = (payload.message || payload.phase || '').trim()
+        if (!label) return
+        // 立刻占位 Thought 框，避免检索/首 token 前空白
+        const trace = upsertTraceSeg(msg.trace, 0, 'thinking', (s) => {
+          if (!(s.content || '').trim()) {
+            s.statusLabel = label
+          }
+        })
+        messages.value[assistantIndex] = { ...msg, trace }
+        scrollBottom()
       },
       onThinking: (delta, seg = 0) => {
         const msg = messages.value[assistantIndex]
         if (!msg) return
         const trace = upsertTraceSeg(msg.trace, seg, 'thinking', (s) => {
+          s.statusLabel = ''
           s.content = (s.content || '') + delta
         })
         messages.value[assistantIndex] = { ...msg, trace }
@@ -591,7 +610,7 @@ async function send() {
       },
       onDone: () => {
         if (sessionId.value) {
-          saveChatSession(user.value?.id, sessionId.value)
+          saveChatSession(user.value?.userid, sessionId.value)
           liveSessionId.value = sessionId.value
         }
         refreshSessions()

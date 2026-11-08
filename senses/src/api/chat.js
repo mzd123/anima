@@ -4,6 +4,7 @@
  * 鉴权：authHeaders() 自动加 Authorization: Bearer <token>（token 不在 body）。
  * 事件：
  *   session  → 拿到/确认 session_id
+ *   status   → 首包思考前进度（preparing / retrieving / generating）
  *   thinking → 模型真实思考（reasoning 增量，带 seg 段号）
  *   action   → 工具调用等准备动作（带 seg）
  *   token    → 最终回答增量
@@ -55,6 +56,7 @@ export async function streamChat(
   {
     sessionId,
     onSession,
+    onStatus,
     onThinking,
     onAction,
     onToken,
@@ -103,6 +105,9 @@ export async function streamChat(
       const payload = JSON.parse(data)
       if (event === 'session' && payload.session_id) {
         onSession && onSession(payload)
+      }
+      if (event === 'status' && (payload.phase || payload.message)) {
+        onStatus && onStatus(payload)
       }
       if (event === 'thinking' && payload.content != null) {
         onThinking && onThinking(payload.content, payload.seg ?? 0)

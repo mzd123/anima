@@ -31,7 +31,7 @@ class RegisterRequest(BaseModel):
 
 
 class AuthUser(BaseModel):
-    id: int
+    userid: str
     username: str
     display_name: str
 
@@ -45,12 +45,12 @@ class TokenResponse(BaseModel):
 
 def _issue_response(user: dict) -> TokenResponse:
     """签发落库凭证并组装登录响应。"""
-    token, _expires_at, expires_in = token_db.issue_token(int(user["id"]))
+    token, _expires_at, expires_in = token_db.issue_token(str(user["userid"]))
     return TokenResponse(
         access_token=token,
         expires_in=expires_in,
         user=AuthUser(
-            id=int(user["id"]),
+            userid=str(user["userid"]),
             username=user["username"],
             display_name=user.get("display_name") or user["username"],
         ),
@@ -80,7 +80,7 @@ def login(req: LoginRequest) -> TokenResponse:
 def me(user=Depends(get_current_user)) -> AuthUser:
     """探测当前凭证是否仍有效。"""
     return AuthUser(
-        id=user["id"],
+        userid=user["userid"],
         username=user["username"],
         display_name=user["display_name"],
     )

@@ -48,7 +48,7 @@ public class ToolRestController {
         return Map.of(
                 "tools",
                 List.of(
-                        tool("searchKnowledge", "根据关键词检索 Dawn 本地 FAQ 知识"),
+                        tool("searchKnowledge", "【演示/联调】本地 FAQ 占位；正式知识由 brain 百炼知识库注入"),
                         tool("echoTime", "返回服务端当前时间，用于联调探测"),
                         tool("listRecentOrders", "查询用户最近 10 笔订单，返回 JSON 数组，含订单号、实付、券和摘要。"),
                         tool("getLatestOrder", "查询用户最近一笔订单。返回 JSON：orderId/paid/coupon。不办理退款。"),

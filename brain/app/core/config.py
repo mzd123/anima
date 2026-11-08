@@ -2,6 +2,17 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
+    """
+    进程配置单例的「类定义」。
+
+    ≈ Java @ConfigurationProperties(prefix="") + @Value
+    pydantic-settings 会自动：
+      1) 读同目录 .env
+      2) 把环境变量映射到字段：bailian_kb_api_key ← BAILIAN_KB_API_KEY
+      3) 类型不对时启动直接报错（比 Spring 宽松绑定时更早失败）
+    """
+
+    # extra="ignore"：.env 里多出来的键不报错（≈ ignoreUnknownFields）
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     app_name: str = "brain"
@@ -27,5 +38,35 @@ class Settings(BaseSettings):
     # 登录凭证：服务端 auth_token 表存储，默认 30 分钟
     auth_token_ttl_minutes: int = 30
 
+    # =====================================================================
+    # 百炼双路配置（知识库 Key ≠ 记忆库 Key）
+    # ≈ @ConfigurationProperties(prefix = "dawn.bailian")
+    #
+    # 启动行为：Settings() 只读本地 env，不会 HTTP 探测远端库是否存在。
+    # 因此：控制台把知识库删了，brain 仍然能启动；调用时 retrieve 降级为空。
+    # =====================================================================
 
+    # 业务空间 ID，拼 MAAS URL：https://{workspace}.cn-beijing.maas.aliyuncs.com
+    bailian_workspace_id: str = ""
+
+    # --- 文档知识库（FAQ/手册，全员共享）---
+    bailian_kb_api_key: str = ""  # 知识库专用 sk-；空或 sk-xxx 视为未配置
+    # 知识「管理」页的知识库 ID（如 mlgdd5ato1）；不是侧栏「知识检索」的 aid-...
+    bailian_kb_index_id: str = ""
+    # 上传文件进数据中心时的类目；brain 对话不用，nvwa 上传用
+    bailian_kb_category_id: str = "default"
+    kb_top_k: int = 5  # Retrieve 重排后返回条数（会夹到 1~20）
+
+    # --- 原生记忆库（按 userid UUID 隔离的个人事实）---
+    bailian_memory_api_key: str = ""  # 记忆库专用 sk-；不要和知识库 Key 混用
+    bailian_memory_library_id: str = ""  # 控制台记忆库 ID
+    memory_max_results: int = 8  # search 的 top_k
+    # search 最低分（plan=pro 时生效）；太高会「永远召不回」
+    memory_similarity_threshold: float = 0.55
+    # true：每轮答完都尝试 add 沉淀；false：仅用户说「记住…」时才写
+    memory_auto_add: bool = True
+
+
+# 模块 import 时立刻构造一份 ≈ Spring 容器启动后的单例 Bean
+# 其它文件：from app.core.config import settings
 settings = Settings()

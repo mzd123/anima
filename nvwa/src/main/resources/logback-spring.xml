@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration scan="true" scanPeriod="60 seconds">
+  <property name="APP_NAME" value="nvwa"/>
+  <!-- 相对 nvwa 工作目录：nvwa/logs/ -->
+  <property name="LOG_PATH" value="logs"/>
+
+  <!-- pattern 含 MDC traceId；无值时显示 - -->
+  <property name="LOG_PATTERN"
+            value="%d{yyyy-MM-dd HH:mm:ss.SSS} | %-5level | %X{traceId:--} | %logger{36} | %msg%n"/>
+  <property name="LOG_PATTERN_FILE"
+            value="%d{yyyy-MM-dd HH:mm:ss.SSS} | %-5level | %X{traceId:--} | %logger{50} | %msg%n"/>
+
+  <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>${LOG_PATTERN}</pattern>
+      <charset>UTF-8</charset>
+    </encoder>
+  </appender>
+
+  <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+    <file>${LOG_PATH}/${APP_NAME}.log</file>
+    <append>true</append>
+    <encoder>
+      <pattern>${LOG_PATTERN_FILE}</pattern>
+      <charset>UTF-8</charset>
+    </encoder>
+    <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+      <fileNamePattern>${LOG_PATH}/${APP_NAME}.%d{yyyy-MM-dd}.%i.log.gz</fileNamePattern>
+      <maxFileSize>20MB</maxFileSize>
+      <maxHistory>14</maxHistory>
+      <totalSizeCap>1GB</totalSizeCap>
+    </rollingPolicy>
+  </appender>
+
+  <logger name="com.dawn.nvwa" level="DEBUG"/>
+  <logger name="org.springframework.web" level="INFO"/>
+
+  <root level="INFO">
+    <appender-ref ref="CONSOLE"/>
+    <appender-ref ref="FILE"/>
+  </root>
+</configuration>
