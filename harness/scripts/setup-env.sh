@@ -19,6 +19,7 @@ cp -n .env.example .env 2>/dev/null || true
 
 echo "[setup] limbs (java)..."
 cd "$ROOT/limbs"
+cp -n .env.example .env 2>/dev/null || true
 if command -v mvn >/dev/null 2>&1; then
   mvn -q -DskipTests dependency:resolve || true
 else

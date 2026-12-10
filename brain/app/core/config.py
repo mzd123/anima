@@ -1,3 +1,4 @@
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,7 +23,11 @@ class Settings(BaseSettings):
     llm_model: str = "qwen-plus"
     # 百炼 OpenAI 兼容：开启后流式返回 reasoning_content（模型真实思考）
     llm_enable_thinking: bool = True
-    mcp_sse_url: str = "http://127.0.0.1:8081/sse"
+    # Streamable HTTP 端点；兼容旧环境变量 MCP_SSE_URL
+    mcp_url: str = Field(
+        default="http://127.0.0.1:8081/mcp",
+        validation_alias=AliasChoices("MCP_URL", "mcp_url", "MCP_SSE_URL", "mcp_sse_url"),
+    )
     http_tool_base_url: str = "https://httpbin.org"
     agent_mock_llm: bool = False
 

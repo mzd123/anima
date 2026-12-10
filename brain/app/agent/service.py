@@ -50,17 +50,19 @@ SYSTEM_PROMPT = """你是 Dawn 大脑（brain）助手。默认简洁中文。
 # 怎么答
 先看用户意图能否落到下方技能；能落到就调工具，再用工具结果组织回复。
 落不到任何技能时，用普通大模型能力直接答（闲聊、写作、解释、翻译等），不要以「没有工具」为由拒绝。
-一次只处理一个技能；结合会话历史理解指代与追问。
+一次只推进一个状态机技能（退款 / 报修 / 买卡）；已有 pending 时不要并行开另一个，
+要换技能先 cancel。闲聊、打发结束、骂人直接答，不要硬套技能。
 技能细节（参数、action、返回语义）以对应工具说明为准，不要空口描述未调用的流程。
 
 # 技能
-## 代码型（skills.py / workplace_skill.py，硬编码编排）
-- 退款 / 取消退款 → refund
+## 代码型（skills.py / workplace_skill.py / product_skill.py，硬编码编排）
+- 演示订单退款 → refund（与买卡/报修互斥；由 pending 占用会话）
 - 竞品价格等信息 → askCompetitor
 - 支付改动是否双花等审查 → reviewChange
 - 出差行程 → planTrip
 - 支付超时日志排查 → askLogs
 - 工位报修多步（确认工位/选资产/建单派工）→ workplaceRepair（须先加载手册）
+- 司机买卡/超级版 → productPurchase（须先加载手册）
 
 ## 文档型（brain/skills/*/SKILL.md，Cursor 风格）
 匹配后先调用对应工具加载手册全文，再按手册调用代码型编排（目录在建图时追加）。
@@ -195,16 +197,17 @@ def collect_tools() -> list[Any]:
       1. HTTP_TOOLS           — 本地 httpx（httpbin 等）
       2. MCP mcp_*（过滤后）  — limbs；夹具进 INTERNAL_MCP_TOOLS 黑名单
       3. SKILL_TOOLS          — 代码型 refund / askCompetitor / …
-      4. workplaceRepair      — 工位报修状态机（MCP 内部用）
-      5. build_md_skill_tools — 文档型激活工具，如 workplace_repair 加载手册
+      4. workplaceRepair / productPurchase — 状态机（MCP 内部用）
+      5. build_md_skill_tools — 文档型激活工具（workplace_repair / product_purchase）
 
-    工位报修「加载 vs 使用」：
-      加载：菜单上的 workplace_repair（md）→ 返回 SKILL.md
-      使用：菜单上的 workplaceRepair（本处 append）→ action 推进 + 打 MCP
+    文档型「加载 vs 使用」成对出现：
+      加载：下划线 *_repair / product_purchase（md）→ 返回 SKILL.md
+      使用：驼峰 workplaceRepair / productPurchase → action 推进 + 打 MCP
 
     真正执行在对话中：LangGraph 见 tool_calls → StructuredTool.invoke。
     """
     from app.agent.md_skills import build_md_skill_tools
+    from app.agent.product_skill import product_purchase
     from app.agent.skills import INTERNAL_MCP_TOOLS, SKILL_TOOLS
     from app.agent.workplace_skill import workplace_repair
 
@@ -213,7 +216,7 @@ def collect_tools() -> list[Any]:
     try:
         # --- 2) limbs 清单包装成 mcp_*；再按黑名单剔除案例夹具 ---
         # 例如 mcp_getDefaultSeat / mcp_createRepairTicket 不会出现在外层菜单，
-        # 只允许 workplaceRepair 内部 _call_limbs 直调同名 REST。
+        # 只允许 workplaceRepair 内部 _call_limbs 直调同名 MCP 工具。
         remote = load_mcp_tools()
         tools.extend(tool for tool in remote if tool.name not in INTERNAL_MCP_TOOLS)
     except Exception as exc:  # noqa: BLE001
@@ -223,11 +226,11 @@ def collect_tools() -> list[Any]:
     # --- 3) 代码型技能：refund / askCompetitor / … ---
     tools.extend(SKILL_TOOLS)
 
-    # --- 4) 工位报修「使用」入口（驼峰）：状态机 + 父子 agent + MCP ---
+    # --- 4) 状态机「使用」入口（驼峰）---
     tools.append(workplace_repair)
+    tools.append(product_purchase)
 
-    # --- 5) 文档型「加载」入口（下划线）：扫 SKILL.md，点一下才下发手册全文 ---
-    # 与 4 成对：先 workplace_repair，再 workplaceRepair(action=…)
+    # --- 5) 文档型「加载」入口（下划线）：扫 SKILL.md ---
     tools.extend(build_md_skill_tools())
     return tools
 
@@ -378,6 +381,7 @@ class DawnAgent:
         """
         # 延迟 import：避免 agent ↔ inject 循环依赖（≈ 方法内再拿 Bean）
         from app.agent.context_inject import build_retrieval_hints
+        from app.agent.product_skill import product_flow_hint
         from app.agent.skills import refund_flow_hint
 
         # 1) 历史轮次（MySQL）→ HumanMessage / AIMessage 列表
@@ -390,10 +394,13 @@ class DawnAgent:
         for hint in build_retrieval_hints(userid=userid, message=message):
             msgs.append(SystemMessage(content=hint))
 
-        # 3) 退款状态机提示（与百炼无关；有进行中的退款才非空）
+        # 3) 进行中的状态机提示（退款 / 商品售卖）
         refund_hint = refund_flow_hint(session_id)
         if refund_hint:
             msgs.append(SystemMessage(content=refund_hint))
+        buy_hint = product_flow_hint(session_id)
+        if buy_hint:
+            msgs.append(SystemMessage(content=buy_hint))
 
         # 4) 本轮用户原话必须在最后（模型「当前问题」）
         msgs.append(HumanMessage(content=message))
@@ -579,18 +586,24 @@ async def astream_chat(
     session_id: str | None = None,
     *,
     userid: str,
+    client_event: dict[str, Any] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """流式问答主入口 —— 只产出「事件 dict」，不碰 HTTP。
 
     参数：
-      message     用户本轮输入
-      session_id  可空；空则新建。续聊时前端带上
-      userid      用户 ID（UUID）；历史与记忆均按此隔离
+      message       用户本轮输入
+      session_id    可空；空则新建。续聊时前端带上
+      userid        用户 ID（UUID）；历史与记忆均按此隔离
+      client_event  可选；商品/支付卡点击旁路（不经 ReAct 猜 action）
 
     返回：AsyncIterator ≈ Java 的流式 Iterator / Flux，每来一个 dict 就推一帧 SSE
     """
     import asyncio
 
+    from app.agent.product_skill import (
+        consume_product_options_for_emit,
+        try_handle_product_client_event,
+    )
     from app.agent.skills import ensure_refund_options_after_turn, set_current_session_id
     from app.agent.trace import begin_nested_trace, drain_nested_events, end_nested_trace
     from app.agent.workplace_skill import consume_workplace_options_for_emit
@@ -692,6 +705,61 @@ async def astream_chat(
                 await asyncio.sleep(0)
 
     try:
+        # ========== ①b 商品/支付卡点击旁路（跳过 ReAct）==========
+        bypass = try_handle_product_client_event(sid, message, client_event)
+        if bypass:
+            answer = str(bypass.get("answer") or "")
+            options = list(bypass.get("options") or [])
+            action_line = str(bypass.get("action_line") or "商品卡旁路")
+            yield {
+                "type": "status",
+                "phase": "generating",
+                "message": "正在处理选购…",
+            }
+            await asyncio.sleep(0)
+            evt = _emit_action(action_line)
+            if evt:
+                yield evt
+                await asyncio.sleep(0)
+            if answer:
+                parts.append(answer)
+                yield {"type": "token", "content": answer}
+                await asyncio.sleep(0)
+            latency_ms = int((time.time() - started) * 1000)
+            agent._persist(
+                userid=userid,
+                session_id=sid,
+                turn_id=turn_id,
+                question=message,
+                answer=answer,
+                prompt_tokens=0,
+                completion_tokens=0,
+                total_tokens=0,
+                latency_ms=latency_ms,
+                thinking=[],
+                actions=[action_line],
+                segments=segments,
+                options=options,
+            )
+            from app.agent.context_inject import schedule_persist_memory
+
+            schedule_persist_memory(userid=userid, question=message, answer=answer)
+            if options:
+                yield {"type": "options", "options": options}
+            yield {
+                "type": "done",
+                "session_id": sid,
+                "turn_id": turn_id,
+                "usage": {
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                },
+                "model": settings.llm_model,
+                "latency_ms": latency_ms,
+            }
+            return
+
         # ========== ② 组输入（含百炼双路召回）+ 跑模型 ==========
         # 先推 retrieving，再 to_thread 组消息，避免同步 HTTP 堵住 SSE 刷帧
         yield {
@@ -889,18 +957,34 @@ async def astream_chat(
             if s.get("kind") == "actions"
             for item in (s.get("items") or [])
         ]
-        # 订单卡片：list 成功时 skills 会设 emit_options；
-        # 若模型空口说「点卡片」却没调 refund，ensure_* 会服务端补一次 list
-        refund_called = any("refund" in (a or "").lower() for a in action_parts)
-        options = ensure_refund_options_after_turn(
-            sid,
-            user_text=message,
-            answer=answer,
-            refund_tool_called=refund_called,
+        # 卡片优先级：本轮商品/工位 emit > 退款 emit；避免退款兜底「卡片」误伤商品卡
+        product_called = any(
+            "productpurchase" in (a or "").lower().replace("_", "")
+            or "product_purchase" in (a or "").lower()
+            for a in action_parts
         )
-        # 工位报修 confirm/list 写入的资产/工位卡片（与退款 options 同一 SSE 通道）
+        workplace_called = any(
+            "workplacerepair" in (a or "").lower().replace("_", "")
+            or "workplace_repair" in (a or "").lower()
+            for a in action_parts
+        )
+        options = consume_product_options_for_emit(sid)
         if not options:
             options = consume_workplace_options_for_emit(sid)
+        refund_called = any("refund" in (a or "").lower() for a in action_parts)
+        if not options:
+            options = ensure_refund_options_after_turn(
+                sid,
+                user_text=message,
+                answer=answer,
+                refund_tool_called=refund_called,
+                suppress=product_called or workplace_called,
+            )
+        elif product_called or workplace_called:
+            # 本轮已走售卖/报修：清掉误触的退款待确认，避免下一轮再被 hint 拉回去
+            from app.agent.skills import clear_pending_refund
+
+            clear_pending_refund(sid)
         # 同一 turn_id 写 user + assistant 两行；options/segments 进 meta 供历史回放
         agent._persist(
             userid=userid,

@@ -45,7 +45,7 @@ from typing import Any
 from langchain_core.tools import tool
 
 from app.agent.skills import (
-    _call_limbs,  # POST limbs /api/tools/{name}；顺带写 nested trace
+    _call_limbs,  # MCP tools/call；顺带写 nested trace
     _last_text,
     _run,  # 另起独立 create_agent（无 chat 历史）
     _tool_text,
@@ -78,6 +78,11 @@ def consume_workplace_options_for_emit(session_id: str) -> list[dict[str, Any]]:
     pending["emit_options"] = False  # 消费掉，只推一次
     opts = pending.get("options") or []
     return list(opts) if isinstance(opts, list) else []
+
+
+def workplace_owns_session(session_id: str) -> bool:
+    """报修状态机未结束时占用会话（与退款互斥）。"""
+    return bool(session_id and _PENDING.get(session_id))
 
 
 def _norm_action(action: str) -> str:

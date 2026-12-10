@@ -3,11 +3,23 @@
 from pydantic import BaseModel, Field
 
 
+class ClientEvent(BaseModel):
+    """前端结构化事件（卡片点击旁路，不经模型猜 action）。"""
+
+    kind: str = Field(..., description="product | pay（商品卡 / 支付卡）")
+    skuId: str | None = Field(default=None, description="商品卡 skuId")
+    orderId: str | None = Field(default=None, description="支付卡 orderId")
+
+
 class ChatRequest(BaseModel):
     """发问入参。注意：鉴权 token 在 Header，不在这里。"""
 
     message: str = Field(..., min_length=1, description="用户问题")
     session_id: str | None = Field(default=None, description="会话 ID，空则服务端新建")
+    client_event: ClientEvent | None = Field(
+        default=None,
+        description="可选：商品/支付卡点击；服务端旁路推进状态机",
+    )
 
 
 class TokenUsage(BaseModel):
@@ -36,15 +48,31 @@ class TraceSegment(BaseModel):
 
 
 class OrderOption(BaseModel):
-    """可选卡片。kind 区分样式：order=订单价券；asset/seat=设备/工位（无金额）。"""
+    """可选卡片。kind 区分样式与点击回传字段。
 
-    orderId: str  # 点击后回传的主键（订单号 / 资产号 / T3-12-08）
-    kind: str = "order"  # order | asset | seat
+    - order/asset/seat：点击回传 orderId（订单号 / 资产号 / T3-12-08）
+    - product：点击回传 skuId（无订单号）
+    - pay/success：点击回传 orderId；skuId 仅展示
+    """
+
+    orderId: str = ""  # 订单/资产/工位主键；商品卡可空
+    skuId: str | None = None  # 商品卡主键；支付/成功卡可选带上
+    kind: str = "order"  # order | asset | seat | product | pay | success
     paid: float | int | None = None
     coupon: float | int | None = None
     summary: str | None = None
-    title: str | None = None  # 设备名 / 工位标签
+    title: str | None = None  # 设备名 / 工位标签 / 商品名
     subtitle: str | None = None  # 次要说明
+    # 热力图超级版 VIP 展示（历史回放 / SSE 落库后重载需保留）
+    cardType: int | str | None = None
+    cornerMark: str | None = None
+    sellingPrice: str | float | int | None = None
+    crossedPrice: str | float | int | None = None
+    minAddIncome: str | float | int | None = None
+    firstBuyFlag: bool | int | None = None
+    payPrice: str | float | int | None = None
+    expireTime: int | float | str | None = None
+    cardNo: str | None = None
 
 
 class ChatHistoryMessage(BaseModel):

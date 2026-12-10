@@ -55,6 +55,7 @@ export async function streamChat(
   message,
   {
     sessionId,
+    clientEvent,
     onSession,
     onStatus,
     onThinking,
@@ -68,13 +69,17 @@ export async function streamChat(
   } = {},
 ) {
   // body 只有业务字段；凭证与 TraceId 在 Header（见 authHeaders）
+  const body = { message, session_id: sessionId || null }
+  if (clientEvent && typeof clientEvent === 'object') {
+    body.client_event = clientEvent
+  }
   const resp = await fetch('/api/chat/stream', {
     method: 'POST',
     headers: authHeaders({
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
     }),
-    body: JSON.stringify({ message, session_id: sessionId || null }),
+    body: JSON.stringify(body),
     signal,
   })
 

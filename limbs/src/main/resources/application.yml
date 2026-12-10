@@ -15,10 +15,12 @@ spring:
   ai:
     mcp:
       server:
+        protocol: STREAMABLE
         name: limbs
         version: 0.1.0
         type: SYNC
-        sse-message-endpoint: /mcp/message
+        streamable-http:
+          mcp-endpoint: /mcp
 
 management:
   endpoints:
@@ -29,3 +31,5 @@ management:
 # 具体格式与落盘由 logback-spring.xml 控制
 logging:
   config: classpath:logback-spring.xml
+
+# limbs.dubbo.* 只从本机 .env / 环境变量注入（见 LocalEnv）；未配置则不启用

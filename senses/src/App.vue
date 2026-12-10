@@ -158,15 +158,187 @@
               aria-hidden="true"
             >|</span>
           </div>
-          <div v-if="m.options && m.options.length" class="choice-options">
+          <!-- 超级版套餐：对齐司机端「热力图超级版」购买 UI -->
+          <div
+            v-if="isVipProductBundle(m.options)"
+            class="vip-super-panel"
+          >
+            <div class="vip-super-head">
+              <div class="vip-super-head-text">
+                <div class="vip-super-title">热力图超级版</div>
+                <div class="vip-super-promise">
+                  {{ vipBundlePromise(m.options) }}
+                  <span class="vip-super-refund">未达成按比例退款</span>
+                </div>
+              </div>
+              <div class="vip-super-illust" aria-hidden="true">
+                <span class="vip-super-illust-map"></span>
+              </div>
+            </div>
+            <div class="vip-super-plans">
+              <button
+                v-for="item in m.options"
+                :key="optionKey(item)"
+                type="button"
+                class="vip-plan-card"
+                :disabled="!optionsInteractive(i)"
+                @click="selectOption(item, i)"
+              >
+                <span
+                  v-if="item.cornerMark"
+                  class="vip-plan-badge"
+                  >{{ item.cornerMark }}</span
+                >
+                <div class="vip-plan-days">{{ vipCardTypeLabel(item) }}</div>
+                <div class="vip-plan-price-row">
+                  <span class="vip-plan-price"
+                    >{{ vipPriceText(item) }}<small>元</small></span
+                  >
+                  <em
+                    v-if="Number(item.firstBuyFlag) === 1"
+                    class="vip-plan-first"
+                    >首次</em
+                  >
+                </div>
+                <div
+                  v-if="item.crossedPrice"
+                  class="vip-plan-crossed"
+                  >{{ item.crossedPrice }}元</div
+                >
+                <div
+                  v-if="item.minAddIncome"
+                  class="vip-plan-income"
+                  >最少增收{{ item.minAddIncome }}元</div
+                >
+                <span class="vip-plan-cta">选这个</span>
+              </button>
+            </div>
+          </div>
+          <!-- 超级版支付成功：生效中会员卡 -->
+          <div
+            v-else-if="isVipSuccessBundle(m.options)"
+            class="vip-success-panel"
+          >
+            <div
+              v-for="item in m.options"
+              :key="optionKey(item)"
+              class="vip-success-block"
+            >
+              <div class="vip-success-card">
+                <div class="vip-success-top">
+                  <div class="vip-success-top-left">
+                    <span class="vip-pay-days-tag">{{
+                      vipCardTypeLabel(item)
+                    }}</span>
+                    <div class="vip-success-title">热力图超级版</div>
+                    <div class="vip-success-promise">
+                      {{ vipSuccessPromise(item) }}
+                      <span class="vip-success-refund"
+                        >未达成按比例退款</span
+                      >
+                    </div>
+                  </div>
+                  <div class="vip-success-top-right">
+                    <span class="vip-success-status">
+                      <i class="vip-success-status-dot" aria-hidden="true" />
+                      生效中
+                    </span>
+                    <div class="vip-pay-illust" aria-hidden="true">
+                      <span class="vip-super-illust-map"></span>
+                    </div>
+                  </div>
+                </div>
+                <div class="vip-success-foot">
+                  <span>{{ vipExpireDateTime(item) }} 到期</span>
+                  <span class="vip-success-detail">详情 ›</span>
+                </div>
+              </div>
+              <div
+                v-if="item.cornerMark || vipZeroUseTip(item)"
+                class="vip-pay-promo"
+              >
+                <span class="vip-pay-promo-badge">{{
+                  vipPromoBadge(item)
+                }}</span>
+                <span
+                  class="vip-pay-promo-text"
+                  v-html="vipZeroUseTipHtml(item)"
+                />
+              </div>
+            </div>
+          </div>
+          <!-- 超级版下单确认：深色商品卡 + 支付方式 -->
+          <div
+            v-else-if="isVipPayBundle(m.options)"
+            class="vip-pay-panel"
+          >
+            <div
+              v-for="item in m.options"
+              :key="optionKey(item)"
+              class="vip-pay-block"
+            >
+              <div class="vip-pay-product">
+                <div class="vip-pay-product-main">
+                  <span class="vip-pay-days-tag">{{ vipCardTypeLabel(item) }}</span>
+                  <div class="vip-pay-product-title">热力图超级版</div>
+                  <div class="vip-pay-price-row">
+                    <span class="vip-pay-price"
+                      >{{ vipPriceText(item) }}<small>元</small></span
+                    >
+                  </div>
+                  <div
+                    v-if="item.crossedPrice"
+                    class="vip-pay-crossed"
+                    >{{ item.crossedPrice }}元</div
+                  >
+                  <div class="vip-pay-expire">
+                    有效期至{{ vipExpireDate(item) }}
+                  </div>
+                </div>
+                <div class="vip-pay-illust" aria-hidden="true">
+                  <span class="vip-super-illust-map"></span>
+                </div>
+              </div>
+              <div
+                v-if="item.cornerMark || vipZeroUseTip(item)"
+                class="vip-pay-promo"
+              >
+                <span class="vip-pay-promo-badge">{{
+                  vipPromoBadge(item)
+                }}</span>
+                <span class="vip-pay-promo-text">{{ vipZeroUseTip(item) }}</span>
+              </div>
+              <div class="vip-pay-actions">
+                <button
+                  type="button"
+                  class="vip-pay-btn"
+                  :disabled="!optionsInteractive(i)"
+                  @click="selectOption(item, i)"
+                >
+                  微信支付
+                </button>
+                <button
+                  type="button"
+                  class="vip-pay-btn"
+                  :disabled="!optionsInteractive(i)"
+                  @click="selectOption(item, i)"
+                >
+                  支付宝支付
+                </button>
+              </div>
+            </div>
+          </div>
+          <div v-else-if="m.options && m.options.length" class="choice-options">
             <button
               v-for="item in m.options"
-              :key="item.orderId"
+              :key="optionKey(item)"
               type="button"
               class="choice-card"
               :class="optionKind(item)"
-              :disabled="readOnly || loading"
-              @click="selectOption(item)"
+              :disabled="
+                !optionsInteractive(i) || optionKind(item) === 'success'
+              "
+              @click="selectOption(item, i)"
             >
               <template v-if="optionKind(item) === 'order'">
                 <span class="choice-id">{{ item.orderId }}</span>
@@ -175,8 +347,32 @@
                   >¥{{ item.paid }}<em>券 ¥{{ item.coupon }}</em></span
                 >
               </template>
-              <template v-else>
+              <template v-else-if="optionKind(item) === 'product'">
+                <span class="choice-id">{{ item.skuId }}</span>
+                <span class="choice-meta">
+                  <strong>{{ item.title || item.summary }}</strong>
+                  <small v-if="item.subtitle">{{ item.subtitle }}</small>
+                </span>
+                <span class="choice-price">¥{{ item.paid }}</span>
+              </template>
+              <template v-else-if="optionKind(item) === 'pay'">
                 <span class="choice-id">{{ item.orderId }}</span>
+                <span class="choice-meta">
+                  <strong>{{ item.title || '确认支付' }}</strong>
+                  <small v-if="item.subtitle">{{ item.subtitle }}</small>
+                </span>
+                <span class="choice-tag">确认支付</span>
+              </template>
+              <template v-else-if="optionKind(item) === 'success'">
+                <span class="choice-id">{{ item.orderId }}</span>
+                <span class="choice-meta">
+                  <strong>{{ item.title || '购买成功' }}</strong>
+                  <small v-if="item.subtitle">{{ item.subtitle }}</small>
+                </span>
+                <span class="choice-tag">已完成</span>
+              </template>
+              <template v-else>
+                <span class="choice-id">{{ item.orderId || item.skuId }}</span>
                 <span class="choice-meta">
                   <strong>{{ item.title || item.summary }}</strong>
                   <small v-if="item.subtitle">{{ item.subtitle }}</small>
@@ -195,9 +391,9 @@
           rows="2"
           placeholder="输入问题…"
           :disabled="loading"
-          @keydown.enter.exact.prevent="send"
+          @keydown.enter.exact.prevent="send()"
         />
-        <button :disabled="loading || !input.trim()" @click="send">
+        <button :disabled="loading || !input.trim()" @click="send()">
           {{ loading ? '…' : '发送' }}
         </button>
       </footer>
@@ -520,29 +716,222 @@ async function doLogout() {
 
 function optionKind(item) {
   const k = (item?.kind || 'order').toLowerCase()
-  return ['order', 'asset', 'seat'].includes(k) ? k : 'order'
+  return ['order', 'asset', 'seat', 'product', 'pay', 'success'].includes(k)
+    ? k
+    : 'order'
+}
+
+/** 整组都是超级版商品卡 → 用热力图套餐面板 */
+function isVipProductBundle(options) {
+  return (
+    Array.isArray(options) &&
+    options.length > 0 &&
+    options.every((it) => optionKind(it) === 'product')
+  )
+}
+
+/** 超级版支付确认卡 */
+function isVipPayBundle(options) {
+  return (
+    Array.isArray(options) &&
+    options.length > 0 &&
+    options.every((it) => optionKind(it) === 'pay') &&
+    options.some(
+      (it) =>
+        it?.cardType != null ||
+        it?.sellingPrice != null ||
+        /超级版|天卡/.test(String(it?.title || '')),
+    )
+  )
+}
+
+/** 超级版支付成功会员卡 */
+function isVipSuccessBundle(options) {
+  return (
+    Array.isArray(options) &&
+    options.length > 0 &&
+    options.every((it) => optionKind(it) === 'success') &&
+    options.some(
+      (it) =>
+        it?.cardType != null ||
+        it?.sellingPrice != null ||
+        /超级版|天卡/.test(String(it?.title || it?.subtitle || '')),
+    )
+  )
+}
+
+function vipCardTypeDays(item) {
+  const t = Number(item?.cardType)
+  if (Number.isFinite(t) && t > 0) return t
+  const blob = `${item?.title || ''} ${item?.subtitle || ''} ${item?.summary || ''} ${item?.name || ''}`
+  const digit = blob.match(/(?<!\d)(\d+)\s*天/)
+  if (digit) return Number(digit[1])
+  // Dubbo 枚举名：三天卡 / 七天卡 / 十五天卡
+  if (/十五\s*天/.test(blob)) return 15
+  if (/(?<!十)五\s*天/.test(blob)) return 5
+  if (/七\s*天/.test(blob)) return 7
+  if (/三\s*天/.test(blob)) return 3
+  return null
+}
+
+/** 统一阿拉伯数字天数，避免展示 Dubbo 中文「三天卡」 */
+function vipCardTypeLabel(item) {
+  const days = vipCardTypeDays(item)
+  if (days) return `${days}天卡`
+  return '超级版'
+}
+
+function vipPriceText(item) {
+  if (item?.sellingPrice != null && String(item.sellingPrice).trim() !== '') {
+    return String(item.sellingPrice).trim()
+  }
+  if (item?.paid != null && item.paid !== '') return String(item.paid)
+  return '—'
+}
+
+function vipBundlePromise(options) {
+  const list = Array.isArray(options) ? options : []
+  const first = list[0] || null
+  const days = vipCardTypeDays(first) || 3
+  const withIncome = list.find((o) => o?.minAddIncome != null && o.minAddIncome !== '')
+  const income = withIncome?.minAddIncome ?? first?.minAddIncome
+  if (income != null && income !== '') {
+    return `承诺${days}日最少增收${income}元+`
+  }
+  return `承诺${days}日权益·未达标按比例退`
+}
+
+function vipExpireDate(item) {
+  const d = vipExpireDateObj(item)
+  return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`
+}
+
+function vipExpireDateTime(item) {
+  const d = vipExpireDateObj(item)
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()} ${hh}:${mm}`
+}
+
+function vipExpireDateObj(item) {
+  const ts = Number(item?.expireTime)
+  if (Number.isFinite(ts) && ts > 0) {
+    let n = ts
+    if (n < 10_000_000_000) n *= 1000
+    return new Date(n)
+  }
+  const days = vipCardTypeDays(item)
+  const d = new Date()
+  if (days) d.setDate(d.getDate() + days)
+  return d
+}
+
+function vipSuccessPromise(item) {
+  const days = vipCardTypeDays(item)
+  const income = item?.minAddIncome
+  if (days && income) return `承诺${days}日最少增收${income}元+`
+  if (days) return `承诺${days}日权益已生效`
+  if (income) return `承诺最少增收${income}元+`
+  return '权益已生效'
+}
+
+function vipPromoBadge(item) {
+  const mark = String(item?.cornerMark || '').trim()
+  if (/0\s*元/.test(mark)) return '0元用'
+  if (mark) return mark.length > 6 ? mark.slice(0, 6) : mark
+  return '优惠'
+}
+
+function vipZeroUseTip(item) {
+  const mark = String(item?.cornerMark || '')
+  if (/0\s*元/.test(mark)) {
+    return '使用期内累计在线时长≥1小时，成单数≥1单，到期后全额退'
+  }
+  if (item?.minAddIncome) {
+    return `承诺最少增收${item.minAddIncome}元+，未达成按比例退款`
+  }
+  return '权益已生效，可在 APP 内查看使用指南'
+}
+
+/** 0 元用文案：关键数字标红（静态文案，无用户输入） */
+function vipZeroUseTipHtml(item) {
+  const mark = String(item?.cornerMark || '')
+  if (/0\s*元/.test(mark)) {
+    return '使用期内累计在线时长<span class="vip-promo-em">≥1小时</span>，成单数<span class="vip-promo-em">≥1单</span>，到期后全额退'
+  }
+  return vipZeroUseTip(item)
+}
+
+function optionKey(item) {
+  const k = optionKind(item)
+  if (k === 'product') return `product:${item.skuId || item.orderId || ''}`
+  return `${k}:${item.orderId || item.skuId || ''}`
 }
 
 function optionKindLabel(item) {
   const k = optionKind(item)
   if (k === 'asset') return '设备'
   if (k === 'seat') return '工位'
+  if (k === 'product') return '商品'
+  if (k === 'pay') return '支付'
+  if (k === 'success') return '成功'
   return ''
 }
 
-async function selectOption(item) {
-  if (readOnly.value || loading.value) return
-  input.value = item.orderId
+/** 点击回传：商品卡用 skuId，支付/订单/资产/工位用 orderId */
+function optionClickValue(item) {
+  const k = optionKind(item)
+  if (k === 'product') return String(item.skuId || item.orderId || '').trim()
+  return String(item.orderId || '').trim()
+}
+
+/** 仅最新一条带 options 的消息可点；历史商品卡/支付按钮置灰 */
+function optionsInteractive(messageIndex) {
+  if (readOnly.value || loading.value) return false
+  if (messageIndex !== messages.value.length - 1) return false
+  const m = messages.value[messageIndex]
+  return !!(m && Array.isArray(m.options) && m.options.length)
+}
+
+async function selectOption(item, messageIndex) {
+  if (
+    messageIndex != null
+      ? !optionsInteractive(messageIndex)
+      : readOnly.value || loading.value
+  ) {
+    return
+  }
+  const k = optionKind(item)
+  // 成功卡仅展示，不再回传
+  if (k === 'success') return
+  const value = optionClickValue(item)
+  if (!value) return
+  // 商品/支付卡：结构化旁路，服务端不经模型猜 action
+  if (k === 'product') {
+    await send(value, { kind: 'product', skuId: item.skuId || value })
+    return
+  }
+  if (k === 'pay') {
+    await send(value, { kind: 'pay', orderId: item.orderId || value })
+    return
+  }
+  input.value = value
   await send()
 }
 
-async function send() {
+async function send(textOverride, clientEvent) {
   if (readOnly.value) return
   if (!refreshAuth()) {
     goLogin()
     return
   }
-  const text = input.value.trim()
+  // 模板 @click/@keydown 若写成 send 会把 Event 当第一参，变成 "[object KeyboardEvent]"
+  if (typeof Event !== 'undefined' && textOverride instanceof Event) {
+    textOverride = undefined
+  }
+  const text = String(
+    textOverride != null ? textOverride : input.value,
+  ).trim()
   if (!text || loading.value) return
   messages.value.push({ role: 'user', content: text })
   input.value = ''
@@ -554,6 +943,7 @@ async function send() {
   try {
     await streamChat(text, {
       sessionId: sessionId.value || liveSessionId.value || null,
+      clientEvent: clientEvent || undefined,
       onNeedLogin: goLogin,
       onSession: (payload) => {
         if (payload.session_id) {

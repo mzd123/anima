@@ -18,12 +18,9 @@ import logging
 import re
 from typing import Any
 
-import httpx
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.tools import BaseTool, tool
-
-from app.core.config import settings
 
 logger = logging.getLogger("brain.skills")
 
@@ -61,24 +58,20 @@ INTERNAL_MCP_TOOLS = frozenset(
         "mcp_checkSpareStock",
         "mcp_createRepairTicket",
         "mcp_assignEngineer",
+        # 商品售卖夹具：只给 productPurchase 内部用
+        "mcp_estimateProduct",
+        "mcp_createProductOrder",
+        "mcp_confirmProductPay",
     }
 )
 
 
-def _rest_base() -> str:
-    base = settings.mcp_sse_url.rstrip("/")
-    if base.endswith("/sse"):
-        return base[: -len("/sse")]
-    return base
-
-
 def _call_limbs(name: str, arguments: dict | None = None) -> str:
-    """Skill 内部直调 limbs（≈ RestTemplate.postForObject），不经过外层 MCP 菜单。
+    """Skill 内部直调 limbs（MCP tools/call），不经过外层 Agent 菜单。
 
-    与 mcp/client.py 打的是同一个 Java 口：POST /api/tools/{name}。
+    与 mcp/client.py 走同一条 SSE/JSON-RPC 通道。
     差别：
-      - 这里给退款/竞品等 skill 用，名字不加 mcp_ 前缀
-      - 解析 limbs 的 {ok, result/error} JSON，只把 result 字符串交回
+      - 这里给退款/竞品/商品等 skill 用，名字不加 mcp_ 前缀
       - 失败返回说明字符串，不抛异常（避免打断父/子 agent）
       - 非 LangChain @tool 包装的直调，会写入 nested trace，SSE 才能显示
         「调用 getOrder / 工具返回」；已在 LC tool 里时由 callback 打日志，这里不重复推
@@ -89,27 +82,17 @@ def _call_limbs(name: str, arguments: dict | None = None) -> str:
         in_lc_tool,
         push_nested_action,
     )
+    from app.mcp.client import call_limbs_tool
 
     # 直调 limbs（非 LangChain tool 包装）时写入嵌套轨迹，避免端上只看见外层 refund
     if not in_lc_tool():
         push_nested_action(format_tool_call(name, arguments or {}))
-    url = f"{_rest_base()}/api/tools/{name}"
-    try:
-        response = httpx.post(url, json=arguments or {}, timeout=20.0)
-        response.raise_for_status()
-        payload = response.json()
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("skill limb call failed | %s | %s", name, exc)
-        err = f"limbs 不可用：{exc}"
+    result = call_limbs_tool(name, arguments or {})
+    if result.startswith("mcp call error:") or result.startswith("limbs 不可用："):
+        logger.warning("skill limb call failed | %s | %s", name, result)
         if not in_lc_tool():
-            push_nested_action(format_tool_result(name, err))
-        return err
-    if not payload.get("ok", False):
-        err = str(payload.get("error") or payload)
-        if not in_lc_tool():
-            push_nested_action(format_tool_result(name, err))
-        return err
-    result = str(payload.get("result", ""))
+            push_nested_action(format_tool_result(name, result))
+        return result if result.startswith("limbs ") else f"limbs 不可用：{result}"
     if not in_lc_tool():
         push_nested_action(format_tool_result(name, result))
     return result
@@ -262,6 +245,23 @@ def _normalize_refund_action(action: str) -> str:
     return a if a in _REFUND_ACTIONS else "start"
 
 
+def owning_skill(session_id: str) -> str | None:
+    """当前会话被哪个状态机占用。一次只推进一个技能，靠 pending 互斥，不扫用户原话。"""
+    if not session_id:
+        return None
+    if _PENDING_REFUNDS.get(session_id):
+        return "refund"
+    # 延迟 import：避免 skills ↔ product/workplace 循环依赖
+    from app.agent.product_skill import product_owns_session
+    from app.agent.workplace_skill import workplace_owns_session
+
+    if product_owns_session(session_id):
+        return "productPurchase"
+    if workplace_owns_session(session_id):
+        return "workplaceRepair"
+    return None
+
+
 def pending_refund_order_id(session_id: str) -> str | None:
     return _PENDING_REFUNDS.get(session_id, {}).get("order_id")
 
@@ -308,25 +308,14 @@ def refund_flow_hint(session_id: str) -> str | None:
 def ensure_refund_options_after_turn(
     session_id: str,
     *,
-    user_text: str,
-    answer: str,
-    refund_tool_called: bool,
+    user_text: str = "",
+    answer: str = "",
+    refund_tool_called: bool = False,
+    suppress: bool = False,
 ) -> list[dict[str, Any]]:
-    """兜底：待确认时模型空口提「卡片/选订单」却没调 refund → 服务端补一次 list。"""
-    options = consume_refund_options_for_emit(session_id)
-    if options or refund_tool_called or not session_id:
-        return options
-    pending = _PENDING_REFUNDS.get(session_id) or {}
-    if not pending.get("order_id") or pending.get("options"):
+    """只推本轮 refund 真正 emit 的卡片；不再按答文关键词强行补 list。"""
+    if suppress or not session_id:
         return []
-    blob = f"{answer or ''}"
-    if not any(k in blob for k in ("卡片", "选择要退款", "选一笔", "订单列表")):
-        return []
-    logger.warning(
-        "refund options fallback | session_id=%s | model skipped list | force list",
-        session_id,
-    )
-    _list_refund_options(session_id, user_text or "其他")
     return consume_refund_options_for_emit(session_id)
 
 
@@ -486,7 +475,7 @@ def run_refund(
     session_id: str = "",
     action: str = "start",
 ) -> dict[str, Any]:
-    """退款入口。意图由模型传入的 action 决定，不在此扫用户原话关键字。"""
+    """退款入口。意图由模型传入的 action 决定；与其它状态机按 pending 互斥。"""
     act = _normalize_refund_action(action)
     selected = _extract_order_id(user_text, order_id)
     pending = _PENDING_REFUNDS.get(session_id, {}) if session_id else {}
@@ -498,6 +487,32 @@ def run_refund(
         pending.get("order_id") or "",
         bool(pending.get("options")),
     )
+
+    # 商品/报修占用中：拒绝新开退款（cancel 仍放行，便于清场）
+    if act != "cancel" and not pending:
+        owner = owning_skill(session_id)
+        if owner and owner != "refund":
+            logger.info(
+                "refund blocked by session owner | session_id=%s | owner=%s | action=%s",
+                session_id,
+                owner,
+                act,
+            )
+            answer = (
+                f"status=skill_locked；当前会话由 {owner} 占用。"
+                f"请先 {owner}(action=cancel) 结束，或继续该技能；不要并行开退款。"
+            )
+            return {
+                "parent_reply": answer,
+                "parent_saw_request": False,
+                "child_input": "",
+                "child_returned_to_parent": "",
+                "answer": answer,
+                "order_id": "",
+                "latest_returned_to_parent": "",
+                "status": "skill_locked",
+                "owner": owner,
+            }
 
     # 用户退出退款：清掉待确认 / 待选列表
     if act == "cancel":
@@ -751,18 +766,20 @@ async def refund(
     order_id: str = "",
     session_id: str = "",
 ) -> str:
-    """退款工具。必须调用本工具推进流程，禁止空口描述。只返回 JSON 事实，对用户话术由你说。
+    """演示订单退款工具（A100 等夹具单）。必须调用本工具推进，禁止空口描述。
 
-    action（由你根据意图填写）：
-    - start：发起退款；无订单号时返回 need_confirm_latest + latest_order（据此反问）
-    - confirm：用户确认就是上一笔（必须调工具，不可口头答应）
-    - list：用户否定当前笔或要看其他 → 返回 need_select + options（前端出卡片，你一句引导即可）
-    - select：用户点选/说出订单号，order_id 必填
-    - execute：已有明确订单号直接办理，order_id 必填
-    - cancel：用户退出/取消退款 → 清状态，本轮不再推订单卡片
+    会话互斥：若 productPurchase / workplaceRepair 已有 pending，本工具返回 skill_locked，
+    须先 cancel 对方再开退款。闲聊/打发结束不要调本工具。
+    司机超级版「已经退了/再买一张」→ productPurchase 重查 home，不要调本工具。
 
-    硬约束：未拿到 need_select 前，禁止说「点击卡片 / 选择订单卡片」。
-    user_request=用户原话；session_id 可省略（禁止编造）。
+    action：
+    - start：发起退款；无订单号时返回 need_confirm_latest + latest_order
+    - confirm：用户确认就是上一笔
+    - list：用户否定当前笔或要看其他 → need_select + options
+    - select / execute：order_id 必填
+    - cancel：退出退款
+
+    硬约束：未拿到 need_select 前，禁止说「点击卡片」。
     """
     import asyncio
 

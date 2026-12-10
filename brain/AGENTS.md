@@ -20,7 +20,7 @@ app/
   agent/          # LangChain Agent 编排 + context_inject（KB/记忆）
   integrations/   # 百炼知识库 Retrieve、记忆库 add/search
   tools/          # HTTP 等本地工具
-  mcp/            # MCP 客户端适配（对接 limbs）
+  mcp/            # MCP Streamable HTTP 客户端（对接 limbs /mcp）
   core/           # 配置（含双 Key）
 ```
 

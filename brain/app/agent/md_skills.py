@@ -21,7 +21,7 @@
   用户说「显示器坏了」
     → 模型调 workplace_repair()     // 本模块 _activate：下发 SKILL.md + reference.md
     → 模型按手册调 workplaceRepair(action=start|confirm|…)
-    → 编排内部 _call_limbs → limbs MCP（外层菜单看不到这些原子工具）
+    → 编排内部 _call_limbs → limbs MCP tools/call（外层菜单看不到这些原子工具）
     → 需要选资产/工位时 emit_options → SSE 卡片
     → execute 时父子 agent 建单派工
 

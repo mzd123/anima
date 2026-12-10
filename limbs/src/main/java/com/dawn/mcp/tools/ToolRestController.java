@@ -13,14 +13,13 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * REST 兜底：脚手架阶段给 Python brain 的 MCP 适配层联调。
+ * REST 兜底：人工 curl / 排障用。brain 主链路已走 MCP Streamable HTTP（{@code POST /mcp}）。
  * <p>
- * 当前 brain {@code McpClient} 实际调的是这套 HTTP：
  * <ul>
- *   <li>{@code GET  /api/tools} —— 启动/热加载时拉工具列表</li>
- *   <li>{@code POST /api/tools/{name}} —— ReAct 命中后执行工具</li>
+ *   <li>{@code GET  /api/tools} —— 工具列表</li>
+ *   <li>{@code POST /api/tools/{name}} —— 执行工具</li>
  * </ul>
- * 业务实现委托给 {@link KnowledgeTools} 和 {@link CaseFixtureTools}；本 Controller 不重复打日志。
+ * 业务实现委托给各 Tools 组件；本 Controller 不重复打日志。
  */
 @RestController
 @RequestMapping("/api/tools")
@@ -29,16 +28,19 @@ public class ToolRestController {
     private final KnowledgeTools knowledgeTools;
     private final CaseFixtureTools caseFixtureTools;
     private final WorkplaceRepairTools workplaceRepairTools;
+    private final ProductPurchaseTools productPurchaseTools;
     private final ObjectMapper objectMapper;
 
     public ToolRestController(
             KnowledgeTools knowledgeTools,
             CaseFixtureTools caseFixtureTools,
             WorkplaceRepairTools workplaceRepairTools,
+            ProductPurchaseTools productPurchaseTools,
             ObjectMapper objectMapper) {
         this.knowledgeTools = knowledgeTools;
         this.caseFixtureTools = caseFixtureTools;
         this.workplaceRepairTools = workplaceRepairTools;
+        this.productPurchaseTools = productPurchaseTools;
         this.objectMapper = objectMapper;
     }
 
@@ -66,7 +68,10 @@ public class ToolRestController {
                         tool("getSeatAsset", "按资产 ID 查询详情。返回 JSON；不存在则 ok=false。"),
                         tool("checkSpareStock", "查询某类备件库存数量。只读。"),
                         tool("createRepairTicket", "创建报修单。preferredParts 为调用方意愿，系统可不采用。"),
-                        tool("assignEngineer", "按报修单派工。返回工程师工号。")
+                        tool("assignEngineer", "按报修单派工。返回工程师工号。"),
+                        tool("estimateProduct", "超级版预估。必传 driverNo。返回 skus（含 applyOrderToken）。"),
+                        tool("createProductOrder", "超级版下单。传 driverNo + skuJson（预估单项）。"),
+                        tool("confirmProductPay", "超级版支付。传下单返回的 orderId。")
                 )
         );
     }
@@ -116,6 +121,13 @@ public class ToolRestController {
                     integer(node, "preferredParts"));
             case "assignEngineer" -> workplaceRepairTools.assignEngineer(
                     text(node, "ticketId"), text(node, "urgency"));
+            case "estimateProduct" -> productPurchaseTools.estimateProduct(
+                    text(node, "spuType"), longOrNull(node, "driverNo"));
+            case "createProductOrder" -> productPurchaseTools.createProductOrder(
+                    longOrNull(node, "driverNo"),
+                    skuJsonBody(node),
+                    text(node, "skuId"));
+            case "confirmProductPay" -> productPurchaseTools.confirmProductPay(text(node, "orderId"));
             default -> null;
         };
     }
@@ -136,5 +148,50 @@ public class ToolRestController {
             return 0;
         }
         return node.get(field).asInt(0);
+    }
+
+    private static Long longOrNull(JsonNode node, String field) {
+        if (node == null || !node.has(field) || node.get(field).isNull()) {
+            return null;
+        }
+        JsonNode v = node.get(field);
+        if (v.isNumber()) {
+            return v.asLong();
+        }
+        String raw = v.asText("").trim();
+        if (raw.isEmpty()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(raw);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** skuJson 字段；若传了 sku 对象则序列化。 */
+    private String skuJsonBody(JsonNode node) {
+        if (node == null) {
+            return "";
+        }
+        if (node.has("skuJson") && !node.get("skuJson").isNull()) {
+            JsonNode j = node.get("skuJson");
+            if (j.isTextual()) {
+                return j.asText("");
+            }
+            try {
+                return objectMapper.writeValueAsString(j);
+            } catch (Exception e) {
+                return "";
+            }
+        }
+        if (node.has("sku") && node.get("sku").isObject()) {
+            try {
+                return objectMapper.writeValueAsString(node.get("sku"));
+            } catch (Exception e) {
+                return "";
+            }
+        }
+        return "";
     }
 }

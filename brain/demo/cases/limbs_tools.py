@@ -1,12 +1,10 @@
-"""案例 demo 调用本地 limbs。
+"""案例 demo 调用本地 limbs（MCP Streamable HTTP）。
 
-limbs 是这个仓库的 MCP 工程。脚手架里 brain 实际打的是它的 REST：
-
-    GET  http://127.0.0.1:8081/api/tools
-    POST http://127.0.0.1:8081/api/tools/{name}
+limbs 是这个仓库的 MCP Server：
+    POST http://127.0.0.1:8081/mcp
 
 工具返回的正文在 Java {@code CaseFixtureTools} 里写死。
-本文件只把这次 HTTP 调用包成 LangChain 工具，交给 create_agent。
+本文件只把这次 MCP tools/call 包成 LangChain 工具，交给 create_agent。
 模型选择调哪个工具、参数填什么；夹具内容不在 Python 里再写一份。
 
 先在 limbs 目录执行 {@code mvn spring-boot:run}，再跑案例。
@@ -16,52 +14,35 @@ from __future__ import annotations
 
 import json
 
-import httpx
 from langchain.agents import create_agent
 from langchain_core.messages import BaseMessage, HumanMessage
 from langchain_core.tools import tool
 
-from app.core.config import settings
+from app.mcp.client import McpClient, call_limbs_tool
 from demo.common import build_llm, last_text
-
-
-def limbs_rest_base() -> str:
-    """从 MCP SSE 地址得到 REST 根路径。默认 http://127.0.0.1:8081。"""
-    base = settings.mcp_sse_url.rstrip("/")
-    if base.endswith("/sse"):
-        base = base[: -len("/sse")]
-    return base
 
 
 def ensure_limbs() -> None:
     """案例工具没挂上时直接停下，避免模型在没有夹具的情况下编造。"""
-    url = f"{limbs_rest_base()}/api/tools"
+    client = McpClient()
     try:
-        response = httpx.get(url, timeout=3.0)
-        response.raise_for_status()
-        names = [item.get("name") for item in response.json().get("tools", [])]
+        tools = client.list_remote_tools()
+        names = [item.get("name") for item in tools]
     except Exception as exc:
         raise SystemExit(
-            f"本地 limbs 不可用：{url}。请先在 limbs 目录执行 mvn spring-boot:run。({exc})"
+            f"本地 limbs 不可用：{client.mcp_url}。请先在 limbs 目录执行 mvn spring-boot:run。({exc})"
         ) from exc
     if "getOrder" not in names:
-        print(f"  limbs 已响应 {url}，工具列表里没有 getOrder：{names}")
+        print(f"  limbs 已响应 {client.mcp_url}，工具列表里没有 getOrder：{names}")
         raise SystemExit(
             "limbs 已启动，但工具列表里没有 getOrder。请重新编译并启动 limbs，让 CaseFixtureTools 生效。"
         )
-    else:
-        print(f"  limbs 可用 {url}，已挂上 getOrder，工具列表：{names}")
+    print(f"  limbs 可用 {client.mcp_url}，已挂上 getOrder，工具列表：{names}")
 
 
 def call_limbs(name: str, arguments: dict | None = None) -> str:
-    """POST /api/tools/{name}，把 Java 返回的 result 原文交给模型。"""
-    url = f"{limbs_rest_base()}/api/tools/{name}"
-    response = httpx.post(url, json=arguments or {}, timeout=20.0)
-    response.raise_for_status()
-    payload = response.json()
-    if not payload.get("ok", False):
-        return str(payload.get("error") or payload)
-    return str(payload.get("result", ""))
+    """MCP tools/call，把 Java 工具正文交给模型。"""
+    return call_limbs_tool(name, arguments or {})
 
 
 @tool("getOrder")

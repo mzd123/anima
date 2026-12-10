@@ -1,5 +1,6 @@
 package com.dawn.mcp;
 
+import com.dawn.mcp.config.LocalEnv;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
@@ -7,6 +8,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 public class LimbsApplication {
 
     public static void main(String[] args) {
+        LocalEnv.load();
         SpringApplication.run(LimbsApplication.class, args);
     }
 }

@@ -1,16 +1,13 @@
-"""MCP 客户端适配层：把 Java limbs 上的工具，包装成 LangChain StructuredTool。
+"""MCP 客户端：用官方 MCP Streamable HTTP 对接 Java limbs。
 
 ========================================================================
 给 Java 同学
 ========================================================================
-本文件 ≈ Feign/RestTemplate 客户端 + 适配器：
-  - list_remote_tools()  ≈ GET  拉接口清单
-  - call_remote_tool()   ≈ POST 调某一个接口
-  - as_langchain_tools() ≈ 把远端接口登记成「可被 Agent 点名的 Bean」
-
-正式 MCP 常用 SSE/stdio；脚手架阶段用 REST 兜底，方便联调：
-    GET  {limbs}/api/tools           → 工具清单
-    POST {limbs}/api/tools/{name}    → 执行某个工具
+limbs 是 Spring AI MCP Server（Streamable HTTP，默认 POST /mcp）。
+本文件用 Python MCP SDK 做客户端：
+  - list_remote_tools()  ≈ tools/list
+  - call_remote_tool()   ≈ tools/call
+  - as_langchain_tools() ≈ 把远端工具登记成 Agent 可点名的 StructuredTool
 
 brain 侧名字加前缀 mcp_，避免和本地 skill 重名：
     limbs: searchKnowledge  →  brain: mcp_searchKnowledge
@@ -19,34 +16,41 @@ brain 侧名字加前缀 mcp_，避免和本地 skill 重名：
 谁在什么时候调用本文件？
 ========================================================================
 ① Agent 首次 new（DawnAgent.__init__ → collect_tools → load_mcp_tools）
-   拉清单、包装成 StructuredTool，塞进 create_agent 的 tools 菜单。
+   tools/list → 包装成 StructuredTool，塞进 create_agent 的 tools 菜单。
 
 ② 用户对话中，外层模型发出 tool_calls（例如要调 mcp_searchKnowledge）
    → LangGraph 自动 StructuredTool.invoke(...)
-   → 进到本文件包装的闭包 → call_remote_tool → HTTP POST limbs
-   → 返回字符串变成 ToolMessage，再喂回模型
+   → call_remote_tool → MCP tools/call → limbs
 
-③ 注意：退款用的 getOrder / submitRefund 等「案例夹具」
-   不走本文件的外层菜单（被 INTERNAL_MCP_TOOLS 滤掉），
-   而是 skills._call_limbs 直调同一套 REST。两边打的是同一个 Java 口。
+③ 退款/工位/商品等 skill 内部
+   走 call_limbs_tool()（与本文件同一条 MCP 通道），不经过外层菜单。
 
 出站请求带 X-Trace-Id（trace_headers），方便 brain/limbs 日志串起来 grep。
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
-from typing import Any
+from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, TypeVar
 
-import httpx
 from langchain_core.tools import StructuredTool
+from mcp import ClientSession
+from mcp.client.streamable_http import streamablehttp_client
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.core.trace import trace_headers
 
 logger = logging.getLogger("brain.mcp")
+
+T = TypeVar("T")
+
+# 单线程池给「已在事件循环里」的调用跑独立 asyncio.run，避免嵌套 loop 炸掉
+_ASYNC_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="mcp-http")
 
 
 # ---------- 入参 schema（≈ OpenAPI 字段说明，给模型 function-calling 填参用）----------
@@ -67,65 +71,149 @@ class McpCallArgs(BaseModel):
     arguments_json: str = Field(default="{}", description="工具参数 JSON 字符串")
 
 
+def _mcp_url(base_url: str | None = None) -> str:
+    """规范化 Streamable HTTP 入口。允许传 http://host:8081 或 .../mcp。
+
+    兼容旧配置 .../sse：自动改成 .../mcp。
+    """
+    url = (base_url or settings.mcp_url).rstrip("/")
+    if url.endswith("/sse"):
+        url = f"{url[: -len('/sse')]}/mcp"
+    elif not url.endswith("/mcp"):
+        url = f"{url}/mcp"
+    return url
+
+
+def _run_sync(coro_factory: Callable[[], Awaitable[T]]) -> T:
+    """在同步代码里跑一段 async MCP 会话。
+
+    - 无运行中的 loop：直接 asyncio.run
+    - 已在 async 上下文（FastAPI/SSE）：丢到线程里再 asyncio.run，避免嵌套
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro_factory())
+    return _ASYNC_POOL.submit(lambda: asyncio.run(coro_factory())).result()
+
+
+async def _with_session(
+    mcp_url: str,
+    headers: dict[str, str],
+    fn: Callable[[ClientSession], Awaitable[T]],
+) -> T:
+    # streamablehttp_client 返回 (read, write, get_session_id)
+    async with streamablehttp_client(mcp_url, headers=headers) as (read, write, _get_session_id):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            return await fn(session)
+
+
+def _tool_result_text(result: Any) -> str:
+    """把 CallToolResult 收成技能侧习惯的纯字符串。
+
+    Spring AI 对 Java String 返回值常再 JSON 编码一层（带引号），这里剥掉。
+    """
+    if getattr(result, "isError", False):
+        parts: list[str] = []
+        for block in getattr(result, "content", None) or []:
+            text = getattr(block, "text", None)
+            if text:
+                parts.append(text)
+        return parts[0] if parts else "mcp tool error"
+
+    parts = []
+    for block in getattr(result, "content", None) or []:
+        text = getattr(block, "text", None)
+        if text is not None:
+            parts.append(text)
+    text = "\n".join(parts).strip()
+    if not text:
+        structured = getattr(result, "structuredContent", None)
+        if structured is not None:
+            return json.dumps(structured, ensure_ascii=False)
+        return ""
+
+    # '"{\"ok\":true}"' / '"serverTime=..."' → 解开一层 JSON 字符串
+    if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
+        try:
+            decoded = json.loads(text)
+        except json.JSONDecodeError:
+            return text
+        if isinstance(decoded, str):
+            return decoded
+        return json.dumps(decoded, ensure_ascii=False)
+    return text
+
+
 class McpClient:
-    """对接 limbs 的轻量 HTTP 客户端（不是完整 MCP SDK，是 REST 适配）。"""
+    """对接 limbs 的 MCP Streamable HTTP 客户端（JSON-RPC：initialize / tools/list / tools/call）。"""
 
     def __init__(self, base_url: str | None = None) -> None:
-        # .env：AGENT_MCP_SSE_URL=http://127.0.0.1:8081/sse
-        # SSE 路径给协议用；REST 清单/调用在去掉 /sse 的根上
-        self.base = (base_url or settings.mcp_sse_url).rstrip("/")
-        if self.base.endswith("/sse"):
-            self.rest_base = self.base[: -len("/sse")]
-        else:
-            self.rest_base = self.base
+        self.mcp_url = _mcp_url(base_url)
 
     def list_remote_tools(self) -> list[dict[str, Any]]:
-        """启动/热加载时拉工具清单。
+        """MCP tools/list。失败返回 []：Agent 仍可只靠 skill / 本地工具，不拖垮 brain。"""
 
-        对应 limbs：ToolRestController 的 GET /api/tools。
-        失败返回 []：Agent 仍可只靠 skill / 本地 HTTP 问答，不拖垮 brain。
-        """
-        url = f"{self.rest_base}/api/tools"
+        async def _list(session: ClientSession) -> list[dict[str, Any]]:
+            listed = await session.list_tools()
+            out: list[dict[str, Any]] = []
+            for tool in listed.tools:
+                item: dict[str, Any] = {
+                    "name": tool.name,
+                    "description": tool.description or f"MCP tool {tool.name}",
+                }
+                if tool.inputSchema is not None:
+                    item["inputSchema"] = tool.inputSchema
+                out.append(item)
+            return out
+
         try:
-            with httpx.Client(timeout=5.0) as client:
-                resp = client.get(url, headers=trace_headers())
-                if resp.status_code == 200:
-                    data = resp.json()
-                    # 兼容 { "tools": [...] } 或直接返回数组
-                    return data.get("tools", data if isinstance(data, list) else [])
+            return _run_sync(
+                lambda: _with_session(self.mcp_url, trace_headers(), _list)
+            )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("MCP list tools failed: %s", exc)
-        return []
+            logger.warning("MCP tools/list failed: %s", exc)
+            return []
 
-    def call_remote_tool(self, name: str, arguments_json: str = "{}") -> str:
-        """真正执行远端工具 —— 外层 mcp_* StructuredTool 最终都落到这里。
+    def call_remote_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        arguments_json: str | None = None,
+    ) -> str:
+        """MCP tools/call。成功/失败都返回字符串（不抛给图），让模型/技能自己消化。"""
+        args: dict[str, Any]
+        if arguments is not None:
+            args = arguments
+        elif arguments_json is not None:
+            try:
+                parsed = json.loads(arguments_json or "{}")
+            except json.JSONDecodeError:
+                return f"mcp call error: invalid arguments_json for {name}"
+            if not isinstance(parsed, dict):
+                return f"mcp call error: arguments must be a JSON object for {name}"
+            args = parsed
+        else:
+            args = {}
 
-        对应 limbs：POST /api/tools/{name}，body 为 JSON。
-        成功/失败都返回字符串（不抛给图）：让模型自己读 status/body 再组织回复。
-        body 截断到 2000，避免把超长响应塞进对话上下文。
-        """
-        url = f"{self.rest_base}/api/tools/{name}"
+        async def _call(session: ClientSession) -> str:
+            result = await session.call_tool(name, args)
+            text = _tool_result_text(result)
+            # 截断，避免超长响应撑爆对话上下文（与旧客户端一致）
+            return text[:2000]
+
         try:
-            with httpx.Client(timeout=20.0) as client:
-                resp = client.post(
-                    url,
-                    content=arguments_json,  # 已是 JSON 字符串，不再二次 dumps
-                    headers=trace_headers({"Content-Type": "application/json"}),
-                )
-                return f"status={resp.status_code} body={resp.text[:2000]}"
+            return _run_sync(
+                lambda: _with_session(self.mcp_url, trace_headers(), _call)
+            )
         except Exception as exc:  # noqa: BLE001
-            logger.warning("MCP call failed | tool=%s | err=%s", name, exc)
+            logger.warning("MCP tools/call failed | tool=%s | err=%s", name, exc)
             return f"mcp call error: {exc}"
 
     def as_langchain_tools(self) -> list[StructuredTool]:
-        """把远端清单 → 一串 StructuredTool，供 create_agent(tools=...) 使用。
-
-        每条工具：
-          name        = mcp_{远端名}     （挂到外层菜单上的名字）
-          description = limbs 返回的说明（模型靠它选型）
-          args_schema = Pydantic 模型   （模型靠它填参）
-          func        = 闭包，内部再 call_remote_tool
-        """
+        """把远端清单 → 一串 StructuredTool，供 create_agent(tools=...) 使用。"""
         remote = self.list_remote_tools()
         tools: list[StructuredTool] = []
         for item in remote:
@@ -140,20 +228,11 @@ class McpClient:
         return tools
 
     def _wrap_tool(self, name: str, desc: str) -> StructuredTool:
-        """单个远端工具 → 一个 StructuredTool。
-
-        已知工具（searchKnowledge / echoTime）给专用 schema，模型更好填；
-        其它走通用 McpCallArgs（整段 JSON）。
-        闭包里写死 name：≈ Java for 循环里的 final 拷贝，防止变量被后续迭代改掉。
-        """
+        """单个远端工具 → 一个 StructuredTool。"""
         if name == "searchKnowledge":
 
             def _search(query: str) -> str:
-                # LangGraph 调到本函数时，才真正 HTTP 打 limbs
-                return self.call_remote_tool(
-                    name,
-                    json.dumps({"query": query}, ensure_ascii=False),
-                )
+                return self.call_remote_tool(name, {"query": query})
 
             return StructuredTool.from_function(
                 func=_search,
@@ -165,7 +244,7 @@ class McpClient:
         if name == "echoTime":
 
             def _echo() -> str:
-                return self.call_remote_tool(name, "{}")
+                return self.call_remote_tool(name, {})
 
             return StructuredTool.from_function(
                 func=_echo,
@@ -174,9 +253,8 @@ class McpClient:
                 args_schema=EchoTimeArgs,
             )
 
-        # 兜底：模型传入 arguments_json 字符串
         def _run(arguments_json: str = "{}") -> str:
-            return self.call_remote_tool(name, arguments_json)
+            return self.call_remote_tool(name, arguments_json=arguments_json)
 
         return StructuredTool.from_function(
             func=_run,
@@ -184,6 +262,11 @@ class McpClient:
             description=desc,
             args_schema=McpCallArgs,
         )
+
+
+def call_limbs_tool(name: str, arguments: dict[str, Any] | None = None) -> str:
+    """Skill / demo 共用：按工具名走 MCP tools/call，返回工具正文。"""
+    return McpClient().call_remote_tool(name, arguments or {})
 
 
 def load_mcp_tools() -> list[StructuredTool]:

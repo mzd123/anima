@@ -58,19 +58,29 @@ def _options_from_text(text: str) -> list[dict[str, Any]]:
     raw = data.get("options") or []
     out: list[dict[str, Any]] = []
     for o in raw:
-        if not isinstance(o, dict) or not o.get("orderId"):
+        if not isinstance(o, dict):
+            continue
+        if not (o.get("orderId") or o.get("skuId") or o.get("id")):
             continue
         out.append(_normalize_option(o))
     return out
 
 
+_OPTION_KINDS = frozenset({"order", "asset", "seat", "product", "pay", "success"})
+
+
 def _normalize_option(o: dict[str, Any]) -> dict[str, Any]:
-    """统一卡片字段；缺 kind 时默认 order（兼容旧退款历史）。"""
+    """统一卡片字段；缺 kind 时默认 order（兼容旧退款历史）。
+
+    商品/支付/成功卡需保留 VIP 展示字段，否则 history 回放后划线价、增收等会丢。
+    """
     kind = str(o.get("kind") or "order").strip().lower()
-    if kind not in {"order", "asset", "seat"}:
+    if kind not in _OPTION_KINDS:
         kind = "order"
-    return {
+    sku_id = o.get("skuId")
+    out: dict[str, Any] = {
         "orderId": str(o.get("orderId") or o.get("id") or ""),
+        "skuId": str(sku_id) if sku_id not in (None, "") else None,
         "kind": kind,
         "paid": o.get("paid"),
         "coupon": o.get("coupon"),
@@ -78,6 +88,21 @@ def _normalize_option(o: dict[str, Any]) -> dict[str, Any]:
         "title": o.get("title"),
         "subtitle": o.get("subtitle"),
     }
+    # VIP / 热力图超级版扩展字段（原样透传，缺则不塞）
+    for key in (
+        "cardType",
+        "cornerMark",
+        "sellingPrice",
+        "crossedPrice",
+        "minAddIncome",
+        "firstBuyFlag",
+        "payPrice",
+        "expireTime",
+        "cardNo",
+    ):
+        if key in o and o.get(key) is not None:
+            out[key] = o.get(key)
+    return out
 
 
 def _parse_meta_trace(
@@ -150,7 +175,7 @@ def _parse_meta_trace(
     raw_opts = meta.get("options") or []
     if isinstance(raw_opts, list):
         for o in raw_opts:
-            if isinstance(o, dict) and (o.get("orderId") or o.get("id")):
+            if isinstance(o, dict) and (o.get("orderId") or o.get("skuId") or o.get("id")):
                 options.append(_normalize_option(o))
     if not options:
         for line in actions:
@@ -295,10 +320,16 @@ async def chat_stream(
     async def event_gen():
         """把 Agent 内部 dict 事件转成 SSE 帧：event 名 + data(JSON 字符串)。"""
         try:
+            client_event = (
+                req.client_event.model_dump(exclude_none=True)
+                if req.client_event
+                else None
+            )
             async for evt in astream_chat(
                 req.message,
                 req.session_id,
                 userid=user["userid"],
+                client_event=client_event,
             ):
                 etype = evt.get("type")
                 if etype == "session":

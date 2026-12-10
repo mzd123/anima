@@ -77,3 +77,4 @@ nvwa-web → nvwa → 百炼（运营上传/试检索）
 | `docs/harness-engineering.md` | Harness 说明 |
 | `openspec/specs/agent-qa/spec.md` | 智能问答规格 |
 | `openspec/specs/kb-memory/spec.md` | 知识库与记忆规格 |
+| `openspec/specs/product-purchase/spec.md` | 司机商品售卖规格 |

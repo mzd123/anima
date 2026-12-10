@@ -1,9 +1,27 @@
-from app.agent.skills import INTERNAL_MCP_TOOLS, SKILL_TOOLS, refund_exec_input
+from app.agent.product_skill import _PENDING as PRODUCT_PENDING
+from app.agent.skills import (
+    INTERNAL_MCP_TOOLS,
+    SKILL_TOOLS,
+    refund_exec_input,
+    run_refund as run_refund_skill,
+)
 from demo.cases.context_isolation import run as run_isolation
 from demo.cases.context_pollution import run as run_pollution
 from demo.cases.exclusion_list import run as run_exclusion
 from demo.cases.refund_gate import run as run_refund
 from demo.cases.separate_judgment import run as run_judgment
+
+
+def test_refund_blocked_when_product_owns_session():
+    sid = "lock-product-1"
+    PRODUCT_PENDING[sid] = {"stage": "active_vip", "active_vip": {"cardType": 3}}
+    try:
+        blocked = run_refund_skill("随便说点什么", action="start", session_id=sid)
+        assert blocked.get("status") == "skill_locked"
+        assert blocked.get("owner") == "productPurchase"
+        assert "A100" not in (blocked.get("answer") or "")
+    finally:
+        PRODUCT_PENDING.pop(sid, None)
 
 
 def test_chat_skills_hide_raw_case_tools():
