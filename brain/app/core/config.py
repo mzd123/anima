@@ -67,6 +67,13 @@ class Settings(BaseSettings):
     kb_low_confidence_hint: bool = True
     # 对话前检索向 Query 改写（LLM）；失败 fail-open。轻清洗始终执行。
     query_rewrite_enabled: bool = False
+    # 低置信后补救一轮：none 关闭；auto=Multi-Query 优先，必要时 HyDE
+    kb_remediate_enabled: bool = True
+    kb_remediate_mode: str = "auto"  # auto | multi_query | hyde
+    kb_remediate_queries: int = 3
+    # 硬路由：启发式标签；true 时模糊样本可再走 LLM 精修
+    skill_router_enabled: bool = True
+    skill_router_llm: bool = False
 
     # --- 原生记忆库（按 userid UUID 隔离的个人事实）---
     bailian_memory_api_key: str = ""  # 记忆库专用 sk-；不要和知识库 Key 混用

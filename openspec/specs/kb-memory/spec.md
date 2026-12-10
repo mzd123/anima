@@ -55,6 +55,34 @@ Retrieve 之后 `brain` SHALL 做结果驱动的召回置信度判断（非检�
 - WHEN top1 score 低于阈值且 `KB_LOW_CONFIDENCE_HINT=true`
 - THEN system 注入含「低置信」说明的知识参考段落
 
+### Requirement: Low-confidence remediate once
+
+当首轮召回置信不足且 `KB_REMEDIATE_ENABLED=true` 时，`brain` SHALL 再补救至多一轮：
+
+- `multi_query`：生成若干查询变体并行 Retrieve 后去重合并
+- `hyde`：假想说明文 / Query2Doc 拼接后再 Retrieve
+- `auto`：优先 Multi-Query，可叠加 HyDE
+
+补救后仍低置信 → 继续走低置信提示，不得无限重试。
+
+#### Scenario: Remediate improves or stops
+
+- WHEN 首轮 top1 过低
+- THEN 系统最多再检索一轮变体/HyDE，并记录补救策略日志
+
+### Requirement: Skill hard routing and task plan
+
+`brain` SHALL 在 Agent 调用前做技能硬路由（可多标签），并将路由结果与任务依赖计划注入 system：
+
+- 标签覆盖闲聊 / 知识 / 退款 / 报修 / 买卡 / mixed
+- mixed 时拆任务并标 `depends_on`（如「先资格再退款」则知识先于工具）
+- Agent 须遵守路由指令；缺工具参数时先澄清
+
+#### Scenario: Mixed plan orders knowledge before refund
+
+- WHEN 用户说「先看退款资格再帮我退」
+- THEN 任务计划中知识任务先于退款工具任务，且退款任务 depends_on 知识任务
+
 ### Requirement: Memory search before answer
 
 `brain` SHALL 在同轮用记忆库 Key，按 `userid`（用户 ID，UUID）+ 本轮 query 调用记忆 search，将相关记忆注入 system。`user.id` 仅为表自增主键，业务与百炼一律使用 `userid`。

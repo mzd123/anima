@@ -48,17 +48,19 @@ logger = logging.getLogger("brain.agent")
 SYSTEM_PROMPT = """你是 Dawn 大脑（brain）助手。默认简洁中文。
 
 # 编排位置（你只负责本层）
-系统已在对话前做：轻清洗、知识检索向改写、知识库/记忆注入（含低置信提示）。
-你负责：技能/意图路由（软路由）→ 调工具或基于已注入证据回答 → 生成。
+系统已在对话前做：轻清洗、检索向改写、技能硬路由、多标签任务规划、知识检索（含低置信补救）。
+你会收到「本轮技能路由」系统提示：优先遵守其中的 labels / 任务依赖序。
+你负责：按路由结果调工具或基于已注入证据回答 → 生成。
 
 # 怎么答
-先看用户意图能否落到下方技能；能落到就调工具，再用工具结果组织回复。
-落不到任何技能时，用普通大模型能力直接答（闲聊、写作、解释、翻译等），不要以「没有工具」为由拒绝。
+先看「本轮技能路由」与下方技能；能落到就调工具，再用工具结果组织回复。
+路由为 chitchat 时直接答，不要调工具。
 一次只推进一个状态机技能（退款 / 报修 / 买卡）；已有 pending 时不要并行开另一个，
 要换技能先 cancel。闲聊、打发结束、骂人直接答，不要硬套技能。
 技能细节（参数、action、返回语义）以对应工具说明为准，不要空口描述未调用的流程。
 若 system 中出现「知识库参考（低置信）」：政策/手册类事实须承认依据不足，禁止编造条款。
 工具缺必填参数时先向用户澄清，不要盲调。
+多任务时：先完成 depends_on 为空的任务；有依赖的任务需等上游结论。
 
 # 技能
 ## 代码型（skills.py / workplace_skill.py / product_skill.py，硬编码编排）
@@ -407,7 +409,10 @@ class DawnAgent:
         from app.agent.context_inject import build_retrieval_hints
         from app.agent.product_skill import product_flow_hint
         from app.agent.query_pipeline import prepare_query
+        from app.agent.skill_router import LABEL_CHITCHAT, route_skills
         from app.agent.skills import refund_flow_hint
+        from app.agent.task_planner import build_task_plan
+        from app.core.config import settings as cfg
 
         # 1) 历史轮次（MySQL）→ HumanMessage / AIMessage 列表
         history = self._load_history(session_id, userid)
@@ -418,13 +423,27 @@ class DawnAgent:
             message,
             history_snippets=self._history_snippets_for_rewrite(history),
         )
+        route_text = prepared.cleaned or prepared.original or message
 
-        # 2) 百炼双路召回 → 每段 hint 变成一条 SystemMessage（关键注入点）
-        #    空列表时 for 不执行 = 无知识/记忆上下文，LLM 仍可答
+        # 1.5) 技能硬路由 + 多标签任务规划
+        route = None
+        if cfg.skill_router_enabled:
+            route = route_skills(route_text)
+            route = build_task_plan(route_text, route)
+            msgs.append(SystemMessage(content=route.system_hint()))
+
+        # 2) 百炼双路召回（纯闲聊跳过知识库，仍可注入记忆）
+        skip_kb = bool(
+            route
+            and route.primary == LABEL_CHITCHAT
+            and "knowledge" not in route.labels
+            and "mixed" not in route.labels
+        )
         for hint in build_retrieval_hints(
             userid=userid,
-            message=prepared.cleaned or prepared.original or message,
+            message=route_text,
             retrieval_query=prepared.retrieval_query,
+            skip_kb=skip_kb,
         ):
             msgs.append(SystemMessage(content=hint))
 
@@ -499,18 +518,31 @@ class DawnAgent:
         """
         from app.agent.context_inject import build_retrieval_hints
         from app.agent.query_pipeline import prepare_query
+        from app.agent.skill_router import LABEL_CHITCHAT, route_skills
+        from app.agent.task_planner import build_task_plan
+        from app.core.config import settings as cfg
 
         history = self._load_history(session_id, userid)
         prepared = prepare_query(
             message,
             history_snippets=self._history_snippets_for_rewrite(history),
         )
-        # 主人设 + 历史 + 知识/记忆 hint + 本轮用户话
+        route_text = prepared.cleaned or prepared.original or message
         msgs: list[Any] = [SystemMessage(content=SYSTEM_PROMPT), *history]
+        skip_kb = False
+        if cfg.skill_router_enabled:
+            route = build_task_plan(route_text, route_skills(route_text))
+            msgs.append(SystemMessage(content=route.system_hint()))
+            skip_kb = bool(
+                route.primary == LABEL_CHITCHAT
+                and "knowledge" not in route.labels
+                and "mixed" not in route.labels
+            )
         for hint in build_retrieval_hints(
             userid=userid,
-            message=prepared.cleaned or prepared.original or message,
+            message=route_text,
             retrieval_query=prepared.retrieval_query,
+            skip_kb=skip_kb,
         ):
             msgs.append(SystemMessage(content=hint))
         msgs.append(HumanMessage(content=message))

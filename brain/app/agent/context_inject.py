@@ -62,12 +62,14 @@ def build_retrieval_hints(
     userid: str,
     message: str,
     retrieval_query: str | None = None,
+    skip_kb: bool = False,
 ) -> list[str]:
     """
     组装 0~2 段可注入的 system 文本（对话前调用）。
 
     message：用户侧文本（记忆检索优先用这个）
     retrieval_query：知识库检索用语；为空则回退 message
+    skip_kb：闲聊等场景跳过知识库，仍可检索记忆
     """
     hints: list[str] = []
     q_user = (message or "").strip()
@@ -80,16 +82,29 @@ def build_retrieval_hints(
     min_score = float(settings.kb_min_score)
 
     def _kb_branch() -> tuple[str | None, int, bool]:
+        if skip_kb:
+            return None, 0, True
         try:
+            from app.agent.kb_remediate import remediate_retrieve
+
             kb_hits = bailian_kb.retrieve(q_kb or q_user)
             ok, reason = _kb_confidence(kb_hits, min_score=min_score)
+            if not ok and settings.kb_remediate_enabled:
+                kb_hits, remediate_used = remediate_retrieve(
+                    q_kb or q_user,
+                    first_hits=kb_hits,
+                    mode=settings.kb_remediate_mode,
+                )
+                ok, reason = _kb_confidence(kb_hits, min_score=min_score)
+                if remediate_used != "none":
+                    reason = f"{reason};remediate={remediate_used}"
+
             if not kb_hits:
                 if settings.kb_low_confidence_hint:
                     return _low_confidence_hint(reason), 0, False
                 return None, 0, False
             if ok:
                 return bailian_kb.format_kb_hint(kb_hits), len(kb_hits), True
-            # 低置信：默认仍给出命中供参考，但附加不足提示
             body = bailian_kb.format_kb_hint(kb_hits)
             if settings.kb_low_confidence_hint:
                 warn = _low_confidence_hint(reason)
