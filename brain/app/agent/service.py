@@ -47,12 +47,18 @@ logger = logging.getLogger("brain.agent")
 # （ReAct 路径不必再手动塞 SystemMessage；Mock 直连路径仍手动塞）
 SYSTEM_PROMPT = """你是 Dawn 大脑（brain）助手。默认简洁中文。
 
+# 编排位置（你只负责本层）
+系统已在对话前做：轻清洗、知识检索向改写、知识库/记忆注入（含低置信提示）。
+你负责：技能/意图路由（软路由）→ 调工具或基于已注入证据回答 → 生成。
+
 # 怎么答
 先看用户意图能否落到下方技能；能落到就调工具，再用工具结果组织回复。
 落不到任何技能时，用普通大模型能力直接答（闲聊、写作、解释、翻译等），不要以「没有工具」为由拒绝。
 一次只推进一个状态机技能（退款 / 报修 / 买卡）；已有 pending 时不要并行开另一个，
 要换技能先 cancel。闲聊、打发结束、骂人直接答，不要硬套技能。
 技能细节（参数、action、返回语义）以对应工具说明为准，不要空口描述未调用的流程。
+若 system 中出现「知识库参考（低置信）」：政策/手册类事实须承认依据不足，禁止编造条款。
+工具缺必填参数时先向用户澄清，不要盲调。
 
 # 技能
 ## 代码型（skills.py / workplace_skill.py / product_skill.py，硬编码编排）
@@ -370,6 +376,20 @@ class DawnAgent:
                 history.append(AIMessage(content=content))
         return history
 
+    def _history_snippets_for_rewrite(self, history: list[Any]) -> list[str]:
+        """把最近几轮历史压成短句，供检索向改写参考（不做指代硬编码）。"""
+        snippets: list[str] = []
+        for m in history[-6:]:
+            content = getattr(m, "content", None)
+            if not content:
+                continue
+            role = "用户" if isinstance(m, HumanMessage) else "助手"
+            text = str(content).strip().replace("\n", " ")
+            if len(text) > 120:
+                text = text[:120] + "…"
+            snippets.append(f"{role}: {text}")
+        return snippets
+
     def _input_messages(
         self, message: str, session_id: str, userid: str
     ) -> list[Any]:
@@ -378,10 +398,15 @@ class DawnAgent:
         形状：[历史 Human/AI...] + [可选知识/记忆/退款提示] + [本轮 HumanMessage]
 
         userid：用户 ID（UUID），历史隔离与百炼记忆同一键。
+
+        查询管线：
+          light_clean →（可选）retrieval_rewrite → 知识库用 retrieval_query；
+          HumanMessage 仍用用户原话，避免改写污染对话语义。
         """
         # 延迟 import：避免 agent ↔ inject 循环依赖（≈ 方法内再拿 Bean）
         from app.agent.context_inject import build_retrieval_hints
         from app.agent.product_skill import product_flow_hint
+        from app.agent.query_pipeline import prepare_query
         from app.agent.skills import refund_flow_hint
 
         # 1) 历史轮次（MySQL）→ HumanMessage / AIMessage 列表
@@ -389,9 +414,18 @@ class DawnAgent:
         # [*history] ≈ new ArrayList<>(history)：浅拷贝，后面 append 不影响原 list
         msgs: list[Any] = [*history]
 
+        prepared = prepare_query(
+            message,
+            history_snippets=self._history_snippets_for_rewrite(history),
+        )
+
         # 2) 百炼双路召回 → 每段 hint 变成一条 SystemMessage（关键注入点）
         #    空列表时 for 不执行 = 无知识/记忆上下文，LLM 仍可答
-        for hint in build_retrieval_hints(userid=userid, message=message):
+        for hint in build_retrieval_hints(
+            userid=userid,
+            message=prepared.cleaned or prepared.original or message,
+            retrieval_query=prepared.retrieval_query,
+        ):
             msgs.append(SystemMessage(content=hint))
 
         # 3) 进行中的状态机提示（退款 / 商品售卖）
@@ -464,11 +498,20 @@ class DawnAgent:
         百炼召回逻辑与正式路径相同（同样走 build_retrieval_hints）。
         """
         from app.agent.context_inject import build_retrieval_hints
+        from app.agent.query_pipeline import prepare_query
 
         history = self._load_history(session_id, userid)
+        prepared = prepare_query(
+            message,
+            history_snippets=self._history_snippets_for_rewrite(history),
+        )
         # 主人设 + 历史 + 知识/记忆 hint + 本轮用户话
         msgs: list[Any] = [SystemMessage(content=SYSTEM_PROMPT), *history]
-        for hint in build_retrieval_hints(userid=userid, message=message):
+        for hint in build_retrieval_hints(
+            userid=userid,
+            message=prepared.cleaned or prepared.original or message,
+            retrieval_query=prepared.retrieval_query,
+        ):
             msgs.append(SystemMessage(content=hint))
         msgs.append(HumanMessage(content=message))
         return msgs

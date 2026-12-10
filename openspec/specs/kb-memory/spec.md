@@ -29,6 +29,32 @@ Workspace、知识库 `index_id`、记忆库 `memory_library_id` 来自环境变
 - WHEN Retrieve 返回非空 nodes
 - THEN 本轮模型输入包含「知识库参考」段落
 
+### Requirement: Query pipeline before knowledge retrieve
+
+`brain` SHALL 在知识检索前执行查询管线：
+
+1. **轻清洗**（会话补全级去噪）：去掉明显情绪套话/过量标点；不在此阶段做检索术语改写
+2. **检索向 Query 改写**（可选，`QUERY_REWRITE_ENABLED`）：将清洗后文本规范化为检索用语；错误码/订单号等 keep token 必须保留；失败 fail-open 回退清洗文本
+3. HumanMessage 仍使用用户原话；仅 Retrieve 使用 `retrieval_query`
+
+#### Scenario: Rewrite failure falls back
+
+- WHEN 改写 LLM 不可用或解析失败
+- THEN 仍用轻清洗后的文本检索，对话不中断
+
+### Requirement: Knowledge recall confidence gate
+
+Retrieve 之后 `brain` SHALL 做结果驱动的召回置信度判断（非检索前策略硬分类）：
+
+- 无命中 → 低置信
+- 命中均无 score → 放行（fail-open）
+- 有 score 且 top1 `< KB_MIN_SCORE` → 低置信；可注入「证据不足」提示，约束模型勿编造条款
+
+#### Scenario: Low score warns model
+
+- WHEN top1 score 低于阈值且 `KB_LOW_CONFIDENCE_HINT=true`
+- THEN system 注入含「低置信」说明的知识参考段落
+
 ### Requirement: Memory search before answer
 
 `brain` SHALL 在同轮用记忆库 Key，按 `userid`（用户 ID，UUID）+ 本轮 query 调用记忆 search，将相关记忆注入 system。`user.id` 仅为表自增主键，业务与百炼一律使用 `userid`。

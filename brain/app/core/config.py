@@ -61,6 +61,12 @@ class Settings(BaseSettings):
     # 上传文件进数据中心时的类目；brain 对话不用，nvwa 上传用
     bailian_kb_category_id: str = "default"
     kb_top_k: int = 5  # Retrieve 重排后返回条数（会夹到 1~20）
+    # 知识召回置信度门禁：有 score 时 top1 低于该值视为低置信（无 score 则放行）
+    kb_min_score: float = 0.35
+    # 低置信时是否注入「证据不足」提示，约束模型勿硬编
+    kb_low_confidence_hint: bool = True
+    # 对话前检索向 Query 改写（LLM）；失败 fail-open。轻清洗始终执行。
+    query_rewrite_enabled: bool = False
 
     # --- 原生记忆库（按 userid UUID 隔离的个人事实）---
     bailian_memory_api_key: str = ""  # 记忆库专用 sk-；不要和知识库 Key 混用
