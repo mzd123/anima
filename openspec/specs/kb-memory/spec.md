@@ -72,16 +72,22 @@ Retrieve 之后 `brain` SHALL 做结果驱动的召回置信度判断（非检�
 
 ### Requirement: Skill hard routing and task plan
 
-`brain` SHALL 在 Agent 调用前做技能硬路由（可多标签），并将路由结果与任务依赖计划注入 system：
+`brain` SHALL 在执行前做技能硬路由（可多标签），并按路径分发：
 
 - 标签覆盖闲聊 / 知识 / 退款 / 报修 / 买卡 / mixed
+- **闲聊 / 知识竖线**：直连 LLM，不跑 ReAct
+- **工具 / 混合竖线**：仅在过滤后的工具子集上跑 ReAct（ReAct 不是全局路由器）
 - mixed 时拆任务并标 `depends_on`（如「先资格再退款」则知识先于工具）
-- Agent 须遵守路由指令；缺工具参数时先澄清
 
 #### Scenario: Mixed plan orders knowledge before refund
 
 - WHEN 用户说「先看退款资格再帮我退」
 - THEN 任务计划中知识任务先于退款工具任务，且退款任务 depends_on 知识任务
+
+#### Scenario: Chitchat skips ReAct
+
+- WHEN 路由为闲聊
+- THEN 系统不创建工具循环，直接流式生成回答
 
 ### Requirement: Memory search before answer
 

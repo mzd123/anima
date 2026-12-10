@@ -1,24 +1,20 @@
-"""LangChain ReAct Agent 编排层 —— brain 的核心。
+"""LangChain 对话编排层 —— brain 的核心。
 
 ================================================================================
 给 Java 同学的对照
 ================================================================================
-- 本文件 ≈ 一个「编排 Service」，不负责 HTTP 路由（路由在 api/chat.py）
-- create_agent ≈ 固定状态机：模型 →（有 tool_calls 则执行工具）→ 再回模型，直到正文
+- 外层 orchestrator ≈ 硬路由分发器（闲聊/知识/工具/混合四条竖线）
+- ReAct create_agent ≈ **仅工具/混合竖线内部**的工具循环，不再充当全局路由器
 - HumanMessage / AIMessage / SystemMessage ≈ 发给大模型的聊天记录 DTO
-  （底层 ChatOpenAI 会转成 OpenAI 协议的 role=user/assistant/system）
 - StructuredTool.invoke ≈ 远程/本地方法调用；结果以 ToolMessage 回灌给模型
 
 一轮流式问答：
   chat_stream
-    → get_current_user（鉴权）
     → astream_chat
-         → 加载同 session 历史 + 本轮 HumanMessage
-         → create_agent.astream（ReAct，可能多轮调工具）
-         → 把最终回答的 token 推给 SSE
-         → _persist 写 chat_message（user + assistant）
-
-日志：LLM/工具进出由 DawnIOCallback；本文件除异常外少打日志。
+         → plan_turn（清洗/硬路由/任务计划/知识检索）
+         → chitchat|knowledge：直连 LLM
+         → tool|mixed：过滤工具子集后 ReAct.astream
+         → _persist
 """
 
 from __future__ import annotations
@@ -45,39 +41,10 @@ logger = logging.getLogger("brain.agent")
 
 # 角色设定：create_agent 的 system_prompt 会自动插到消息列表最前
 # （ReAct 路径不必再手动塞 SystemMessage；Mock 直连路径仍手动塞）
+# 默认全量图兜底提示（请求主路径已改用 orchestrator 分竖线 prompt）
 SYSTEM_PROMPT = """你是 Dawn 大脑（brain）助手。默认简洁中文。
-
-# 编排位置（你只负责本层）
-系统已在对话前做：轻清洗、检索向改写、技能硬路由、多标签任务规划、知识检索（含低置信补救）。
-你会收到「本轮技能路由」系统提示：优先遵守其中的 labels / 任务依赖序。
-你负责：按路由结果调工具或基于已注入证据回答 → 生成。
-
-# 怎么答
-先看「本轮技能路由」与下方技能；能落到就调工具，再用工具结果组织回复。
-路由为 chitchat 时直接答，不要调工具。
-一次只推进一个状态机技能（退款 / 报修 / 买卡）；已有 pending 时不要并行开另一个，
-要换技能先 cancel。闲聊、打发结束、骂人直接答，不要硬套技能。
-技能细节（参数、action、返回语义）以对应工具说明为准，不要空口描述未调用的流程。
-若 system 中出现「知识库参考（低置信）」：政策/手册类事实须承认依据不足，禁止编造条款。
-工具缺必填参数时先向用户澄清，不要盲调。
-多任务时：先完成 depends_on 为空的任务；有依赖的任务需等上游结论。
-
-# 技能
-## 代码型（skills.py / workplace_skill.py / product_skill.py，硬编码编排）
-- 演示订单退款 → refund（与买卡/报修互斥；由 pending 占用会话）
-- 竞品价格等信息 → askCompetitor
-- 支付改动是否双花等审查 → reviewChange
-- 出差行程 → planTrip
-- 支付超时日志排查 → askLogs
-- 工位报修多步（确认工位/选资产/建单派工）→ workplaceRepair（须先加载手册）
-- 司机买卡/超级版 → productPurchase（须先加载手册）
-
-## 文档型（brain/skills/*/SKILL.md，Cursor 风格）
-匹配后先调用对应工具加载手册全文，再按手册调用代码型编排（目录在建图时追加）。
-
-# 工具纪律
-禁止编造工具未返回的订单号、金额、审批单等事实。
-工具返回 JSON 时：你负责对用户说话；卡片类 UI 已由前端渲染时，只一句引导点击，不要手抄列表。
+工具缺参先澄清；禁止编造工具未返回的事实。
+一次只推进一个状态机技能（退款/报修/买卡）。
 """
 
 # 模型↔工具最多来回多少步，防止死循环（LangGraph recursion_limit）
@@ -337,21 +304,27 @@ class DawnAgent:
         # CompiledStateGraph；MockLLM 时为 None，走直连路径
         self._graph = self._build_react_graph()
 
-    def _build_react_graph(self):
-        """真实 LLM → create_agent；Mock → None。"""
+    def _build_react_graph(self, tools: list[Any] | None = None, system_prompt: str | None = None):
+        """真实 LLM → create_agent；Mock → None。
+
+        外层默认图保留全量工具（兼容）；真正请求应走 build_path_graph，
+        只在工具/混合竖线内挂子集，避免 ReAct 充当全局路由。
+        """
         if isinstance(self.llm, MockLLM):
             return None
         from app.agent.md_skills import md_skill_catalog_for_prompt
 
-        # 文档型技能：system 只追加短目录（加载指引）；
-        # 手册全文要等模型调用 workplace_repair 等激活工具后才进入上下文
-        prompt = SYSTEM_PROMPT + md_skill_catalog_for_prompt()
-        # tools=None/[] 时图仍可跑，只是没有工具节点
+        prompt = (system_prompt or SYSTEM_PROMPT) + md_skill_catalog_for_prompt()
+        use_tools = self.tools if tools is None else tools
         return create_agent(
             model=self.llm,
-            tools=self.tools or None,
+            tools=use_tools or None,
             system_prompt=prompt,
         )
+
+    def build_path_graph(self, *, tools: list[Any], system_prompt: str):
+        """工具/混合竖线专用：ReAct 只看见本竖线允许的工具。"""
+        return self._build_react_graph(tools=tools, system_prompt=system_prompt)
 
     def rebuild_graph(self) -> None:
         """工具集变更后重建图（例如 MCP 热加载）。"""
@@ -392,72 +365,27 @@ class DawnAgent:
             snippets.append(f"{role}: {text}")
         return snippets
 
+    def plan_turn(self, message: str, session_id: str, userid: str):
+        """外层编排：清洗/路由/分竖线；ReAct 仅工具竖线使用。"""
+        from app.agent.orchestrator import plan_turn
+
+        history = self._load_history(session_id, userid)
+        return plan_turn(
+            message=message,
+            session_id=session_id,
+            userid=userid,
+            history=history,
+            history_snippets=self._history_snippets_for_rewrite(history),
+        ), history
+
     def _input_messages(
         self, message: str, session_id: str, userid: str
     ) -> list[Any]:
-        """组装 create_agent 输入（不含主 System：由 system_prompt 注入）。
+        """兼容旧调用：走编排器，默认按 ReAct 竖线组装（不重复 embed system）。"""
+        from app.agent.orchestrator import build_messages
 
-        形状：[历史 Human/AI...] + [可选知识/记忆/退款提示] + [本轮 HumanMessage]
-
-        userid：用户 ID（UUID），历史隔离与百炼记忆同一键。
-
-        查询管线：
-          light_clean →（可选）retrieval_rewrite → 知识库用 retrieval_query；
-          HumanMessage 仍用用户原话，避免改写污染对话语义。
-        """
-        # 延迟 import：避免 agent ↔ inject 循环依赖（≈ 方法内再拿 Bean）
-        from app.agent.context_inject import build_retrieval_hints
-        from app.agent.product_skill import product_flow_hint
-        from app.agent.query_pipeline import prepare_query
-        from app.agent.skill_router import LABEL_CHITCHAT, route_skills
-        from app.agent.skills import refund_flow_hint
-        from app.agent.task_planner import build_task_plan
-        from app.core.config import settings as cfg
-
-        # 1) 历史轮次（MySQL）→ HumanMessage / AIMessage 列表
-        history = self._load_history(session_id, userid)
-        # [*history] ≈ new ArrayList<>(history)：浅拷贝，后面 append 不影响原 list
-        msgs: list[Any] = [*history]
-
-        prepared = prepare_query(
-            message,
-            history_snippets=self._history_snippets_for_rewrite(history),
-        )
-        route_text = prepared.cleaned or prepared.original or message
-
-        # 1.5) 技能硬路由 + 多标签任务规划
-        route = None
-        if cfg.skill_router_enabled:
-            route = route_skills(route_text)
-            route = build_task_plan(route_text, route)
-            msgs.append(SystemMessage(content=route.system_hint()))
-
-        # 2) 百炼双路召回（纯闲聊跳过知识库，仍可注入记忆）
-        skip_kb = bool(
-            route
-            and route.primary == LABEL_CHITCHAT
-            and "knowledge" not in route.labels
-            and "mixed" not in route.labels
-        )
-        for hint in build_retrieval_hints(
-            userid=userid,
-            message=route_text,
-            retrieval_query=prepared.retrieval_query,
-            skip_kb=skip_kb,
-        ):
-            msgs.append(SystemMessage(content=hint))
-
-        # 3) 进行中的状态机提示（退款 / 商品售卖）
-        refund_hint = refund_flow_hint(session_id)
-        if refund_hint:
-            msgs.append(SystemMessage(content=refund_hint))
-        buy_hint = product_flow_hint(session_id)
-        if buy_hint:
-            msgs.append(SystemMessage(content=buy_hint))
-
-        # 4) 本轮用户原话必须在最后（模型「当前问题」）
-        msgs.append(HumanMessage(content=message))
-        return msgs
+        turn, history = self.plan_turn(message, session_id, userid)
+        return build_messages(turn, history, message, embed_system=not turn.use_react)
 
     def _persist(
         self,
@@ -555,7 +483,9 @@ class DawnAgent:
         *,
         userid: str,
     ) -> tuple[str, str, dict[str, int]]:
-        """同步问答：跑完整个 ReAct 再返回 (answer, session_id, usage)。"""
+        """同步问答：外层硬路由分竖线；仅工具/混合竖线跑 ReAct。"""
+        from app.agent.orchestrator import build_messages, filter_tools
+
         sid = ensure_session_id(session_id, userid)
         turn_id = uuid.uuid4().hex
         started = time.time()
@@ -564,20 +494,21 @@ class DawnAgent:
         total_tokens = 0
         cfg = _run_config()
 
-        if self._graph is None:
-            # Mock：一次 invoke，无工具循环
-            assembled = self._mock_messages(message, sid, userid)
-            result = self.llm.invoke(assembled, config=cfg)
-            answer = getattr(result, "content", str(result))
-            prompt_tokens, completion_tokens, total_tokens = _usage_from_response(result)
-            if total_tokens == 0:
-                prompt_tokens = estimate_messages_tokens(assembled)
-                completion_tokens = estimate_tokens(answer)
-                total_tokens = prompt_tokens + completion_tokens
-        else:
-            # ReAct：图内部可能多次调模型 / 工具；最终 messages 里找最后一条正文 AI
-            input_msgs = self._input_messages(message, sid, userid)
-            result = self._graph.invoke({"messages": input_msgs}, config=cfg)
+        turn, history = self.plan_turn(message, sid, userid)
+        path_tools = filter_tools(self.tools, turn.allowed_tool_names)
+        use_react = (
+            turn.use_react
+            and not isinstance(self.llm, MockLLM)
+            and bool(path_tools)
+        )
+        if use_react:
+            graph = self.build_path_graph(
+                tools=path_tools, system_prompt=turn.system_prompt
+            )
+            input_msgs = build_messages(
+                turn, history, message, embed_system=False
+            )
+            result = graph.invoke({"messages": input_msgs}, config=cfg)
             out_msgs = result.get("messages") or []
             answer = _last_ai_text(out_msgs)
             for m in reversed(out_msgs):
@@ -588,6 +519,15 @@ class DawnAgent:
                         break
             if total_tokens == 0:
                 prompt_tokens = estimate_messages_tokens(input_msgs)
+                completion_tokens = estimate_tokens(answer)
+                total_tokens = prompt_tokens + completion_tokens
+        else:
+            assembled = build_messages(turn, history, message, embed_system=True)
+            result = self.llm.invoke(assembled, config=cfg)
+            answer = getattr(result, "content", str(result))
+            prompt_tokens, completion_tokens, total_tokens = _usage_from_response(result)
+            if total_tokens == 0:
+                prompt_tokens = estimate_messages_tokens(assembled)
                 completion_tokens = estimate_tokens(answer)
                 total_tokens = prompt_tokens + completion_tokens
 
@@ -835,26 +775,47 @@ async def astream_chat(
             }
             return
 
-        # ========== ② 组输入（含百炼双路召回）+ 跑模型 ==========
-        # 先推 retrieving，再 to_thread 组消息，避免同步 HTTP 堵住 SSE 刷帧
+        # ========== ② 外层编排分竖线 + 跑对应执行器 ==========
+        # ReAct 只在 tool/mixed 竖线内部；闲聊/知识直连 LLM。
+        from app.agent.orchestrator import build_messages, filter_tools
+
         yield {
             "type": "status",
             "phase": "retrieving",
-            "message": "正在检索知识与记忆…",
+            "message": "正在路由与检索…",
         }
         await asyncio.sleep(0)
 
-        if agent._graph is None:
-            # —— 分支 A：没有 ReAct 图（Mock / 没配好工具）——
-            input_msgs = await asyncio.to_thread(
-                agent._mock_messages, message, sid, userid
-            )
-            yield {
-                "type": "status",
-                "phase": "generating",
-                "message": "正在思考…",
-            }
-            await asyncio.sleep(0)
+        turn, history = await asyncio.to_thread(
+            agent.plan_turn, message, sid, userid
+        )
+        use_react = bool(
+            turn.use_react
+            and not isinstance(agent.llm, MockLLM)
+            and turn.allowed_tool_names
+        )
+        path_graph = None
+        if use_react:
+            path_tools = filter_tools(agent.tools, turn.allowed_tool_names)
+            if not path_tools:
+                use_react = False
+            else:
+                path_graph = agent.build_path_graph(
+                    tools=path_tools, system_prompt=turn.system_prompt
+                )
+
+        input_msgs = build_messages(
+            turn, history, message, embed_system=not use_react
+        )
+        yield {
+            "type": "status",
+            "phase": "generating",
+            "message": f"正在执行（{turn.path}）…",
+        }
+        await asyncio.sleep(0)
+
+        if not use_react or path_graph is None:
+            # —— 竖线：闲聊 / 知识 / Mock —— 直连 LLM，无工具循环
             async for chunk in agent.llm.astream(input_msgs, config=cfg):
                 reason = _chunk_reasoning(chunk)
                 evt = _emit_thinking(reason) if reason else None
@@ -870,7 +831,7 @@ async def astream_chat(
                 if t:
                     prompt_tokens, completion_tokens, total_tokens = p, c, t
         else:
-            # —— 分支 B（主路径）：LangGraph ReAct ——
+            # —— 竖线：工具 / 混合 —— 仅本竖线工具集上的 ReAct ——
             #
             # 难点：refund 内部用 asyncio.to_thread 同步 invoke 父/子 agent。
             # 若写成「async for chunk in graph」死等下一包，那整段工具执行期间
@@ -880,19 +841,7 @@ async def astream_chat(
             #   ① 先 create_task(下一包 graph 消息)
             #   ② 最多等 50ms；超时 → 去刷嵌套队列 → 再等
             #   ③ 等到了 → 处理这一包（思考/调工具/工具返回/正文）→ 再挂下一包
-            # 类比 Java：CompletableFuture + 短超时 poll，中间穿插 drain 另一个队列。
-            #
-            input_msgs = await asyncio.to_thread(
-                agent._input_messages, message, sid, userid
-            )
-            yield {
-                "type": "status",
-                "phase": "generating",
-                "message": "正在思考…",
-            }
-            await asyncio.sleep(0)
-            # agen = 异步迭代器；每次 next 拿到一条模型或工具消息 chunk
-            agen = agent._graph.astream(
+            agen = path_graph.astream(
                 {"messages": input_msgs},
                 stream_mode="messages",
                 config=cfg,
