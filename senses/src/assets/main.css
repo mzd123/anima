@@ -552,6 +552,8 @@ body {
   cursor: pointer;
   font-family: inherit;
   text-align: center;
+  appearance: none;
+  -webkit-appearance: none;
   transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
 }
 .vip-plan-card:hover:not(:disabled) {

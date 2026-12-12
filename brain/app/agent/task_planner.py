@@ -1,8 +1,14 @@
 """
 多标签任务规划：拆技能任务 + 标依赖 + 定执行顺序。
 
-不替代 ReAct 调工具；产出任务 DAG 摘要注入 System，约束模型按依赖推进。
-知识类任务可在编排层先跑检索（由 service 消费）。
+Java 对照：
+  build_task_plan ≈ Planner.plan(message, RoutePlan) → 回写 route.tasks
+  _topo_sort      ≈ 拓扑排序（Kahn）；环检测失败时降级按原序追加
+  depends_on      ≈ 工作流边：A → B 表示 B 依赖 A
+
+注意：
+  本模块只「画图」，不替代 ReAct 调工具。
+  真执行在 dag_executor；这里产出的 tasks 也会注入 System 约束模型。
 """
 
 from __future__ import annotations
@@ -24,6 +30,12 @@ logger = logging.getLogger(__name__)
 
 
 def _topo_sort(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    Kahn 拓扑排序。
+
+    ≈ 工作流引擎在调度前把节点排成可执行序列；
+    若有环 / 坏依赖，剩余节点按原序追加（fail-open，避免整轮挂死）。
+    """
     by_id = {t["id"]: t for t in tasks}
     pending = set(by_id)
     done: list[str] = []
@@ -34,7 +46,10 @@ def _topo_sort(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if all(d in done for d in (by_id[tid].get("depends_on") or []))
         ]
         if not ready:
-            # 环或坏依赖：剩余按原序追加
+            logger.warning(
+                "[任务规划] 拓扑排序遇环或坏依赖，剩余按原序追加 | pending=%s",
+                sorted(pending),
+            )
             for tid in list(pending):
                 done.append(tid)
                 pending.remove(tid)
@@ -46,7 +61,12 @@ def _topo_sort(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def build_task_plan(message: str, route: RoutePlan) -> RoutePlan:
-    """根据路由标签生成任务列表（含依赖）。"""
+    """
+    根据路由标签生成任务列表（含依赖），写回 route.tasks。
+
+    ≈ void enrichWithTasks(RoutePlan route, String message);
+    启发式：出现「先…再… / 资格 / 条件」等 → 知识任务作为工具任务的前置依赖。
+    """
     q = (message or "").strip()
     labels = set(route.labels)
     tasks: list[dict[str, Any]] = []
@@ -54,9 +74,6 @@ def build_task_plan(message: str, route: RoutePlan) -> RoutePlan:
     need_knowledge = LABEL_KNOWLEDGE in labels or LABEL_MIXED in labels
     tool_labels = sorted(labels & _TOOL_LABELS)
 
-    # 启发式依赖：
-    # - 「先看资格/能不能再…入口/办理」→ 知识先于工具
-    # - 「查完订单再退款」类：仍允许多工具，知识可并行
     knowledge_before_tool = bool(
         need_knowledge
         and tool_labels
@@ -66,6 +83,13 @@ def build_task_plan(message: str, route: RoutePlan) -> RoutePlan:
             or ("资格" in q)
             or ("条件" in q and ("退" in q or "买" in q or "报修" in q))
         )
+    )
+    logger.info(
+        "[任务规划] ▶ 开始 | labels=%s need_knowledge=%s tools=%s knowledge_before_tool=%s",
+        sorted(labels),
+        need_knowledge,
+        tool_labels,
+        knowledge_before_tool,
     )
 
     kid = None
@@ -99,19 +123,21 @@ def build_task_plan(message: str, route: RoutePlan) -> RoutePlan:
             }
         )
 
-    # 仅闲聊
     if not tasks:
         route.tasks = []
+        logger.info("[任务规划] ◀ 无任务（多为闲聊）")
         return route
 
     route.tasks = _topo_sort(tasks)
     logger.info(
-        "[任务规划] n=%s order=%s",
+        "[任务规划] ◀ 完成 | n=%s order=%s deps=%s",
         len(route.tasks),
         [t["id"] for t in route.tasks],
+        {t["id"]: t.get("depends_on") for t in route.tasks},
     )
     return route
 
 
 def knowledge_goals(route: RoutePlan) -> list[str]:
+    """取出所有知识任务的 goal，供调试 / 展示。"""
     return [t["goal"] for t in route.tasks if t.get("type") == "knowledge"]

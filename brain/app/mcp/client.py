@@ -39,11 +39,27 @@ from typing import Any, TypeVar
 
 from langchain_core.tools import StructuredTool
 from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.core.trace import trace_headers
+
+# MCP SDK 1.x：streamablehttp_client(url, headers=...)
+# MCP SDK 2.x：streamable_http_client(url, http_client=...) + create_mcp_http_client(headers=...)
+try:
+    from mcp.client.streamable_http import (  # type: ignore[attr-defined]
+        create_mcp_http_client,
+        streamable_http_client as _streamable_http_client,
+    )
+
+    _MCP_STREAMABLE_V2 = True
+except ImportError:  # pragma: no cover - 兼容旧 SDK
+    from mcp.client.streamable_http import (  # type: ignore[attr-defined]
+        streamablehttp_client as _streamable_http_client,
+    )
+
+    create_mcp_http_client = None  # type: ignore[assignment]
+    _MCP_STREAMABLE_V2 = False
 
 logger = logging.getLogger("brain.mcp")
 
@@ -102,8 +118,24 @@ async def _with_session(
     headers: dict[str, str],
     fn: Callable[[ClientSession], Awaitable[T]],
 ) -> T:
-    # streamablehttp_client 返回 (read, write, get_session_id)
-    async with streamablehttp_client(mcp_url, headers=headers) as (read, write, _get_session_id):
+    """建立一次 MCP 会话并执行 fn。
+
+    ≈ Java try-with-resources：开连接 → initialize → 业务调用 → 自动关闭。
+    """
+    if _MCP_STREAMABLE_V2 and create_mcp_http_client is not None:
+        # 2.x：headers 挂在 httpx AsyncClient 上；streams ≈ (read, write)
+        async with create_mcp_http_client(headers=headers) as http_client:
+            async with _streamable_http_client(
+                mcp_url, http_client=http_client
+            ) as streams:
+                read, write = streams[0], streams[1]
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    return await fn(session)
+
+    # 1.x：直接传 headers；返回三元组 (read, write, get_session_id)
+    async with _streamable_http_client(mcp_url, headers=headers) as transport:  # type: ignore[misc]
+        read, write = transport[0], transport[1]
         async with ClientSession(read, write) as session:
             await session.initialize()
             return await fn(session)

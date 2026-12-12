@@ -7,12 +7,16 @@ from app.agent import product_skill as ps
 
 def test_start_without_driver_no(monkeypatch):
     monkeypatch.delenv("LIMBS_TEST_DRIVER_NO", raising=False)
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "limbs_test_driver_no", "")
     sid = "test-pp-no-driver"
     ps._PENDING.pop(sid, None)
     out = ps.run_product_purchase("我想买个卡", action="start", session_id=sid)
     data = json.loads(out["answer"])
     assert data["status"] == "need_driver_no"
     assert ps._PENDING[sid]["stage"] == "need_driver_no"
+    assert "LIMBS_TEST" not in (data.get("hint") or "")
 
 
 def test_estimate_super_emits_product_cards(monkeypatch):

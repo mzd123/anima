@@ -191,7 +191,12 @@ def _pending_catalog(pending: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 
 def _driver_no(pending: dict[str, Any] | None = None) -> int | None:
-    """司机号：pending → 环境变量 LIMBS_TEST_DRIVER_NO。"""
+    """
+    司机号自动解析（禁止让用户口头提供）。
+
+    优先级：pending.driver_no → 进程环境变量 → Settings(.env)。
+    ≈ Java：先 ThreadLocal/会话，再 @Value("${limbs.test.driver-no}")。
+    """
     if pending and pending.get("driver_no") is not None:
         try:
             n = int(pending["driver_no"])
@@ -202,6 +207,14 @@ def _driver_no(pending: dict[str, Any] | None = None) -> int | None:
     raw = (os.getenv("LIMBS_TEST_DRIVER_NO") or "").strip()
     if raw.isdigit():
         return int(raw)
+    try:
+        from app.core.config import settings
+
+        cfg = (getattr(settings, "limbs_test_driver_no", None) or "").strip()
+        if cfg.isdigit():
+            return int(cfg)
+    except Exception:  # noqa: BLE001
+        pass
     return None
 
 
@@ -302,6 +315,24 @@ def product_owns_session(session_id: str) -> bool:
     return bool(stage) and stage != "done"
 
 
+def clear_pending_product(session_id: str) -> None:
+    """清掉买卡 pending（报修流程启动时互斥调用）。"""
+    if session_id:
+        _PENDING.pop(session_id, None)
+
+
+def _clear_peer_workplace_pending(session_id: str) -> None:
+    """买卡推进时清掉同会话报修 sticky pending。"""
+    if not session_id:
+        return
+    try:
+        from app.agent.workplace_skill import clear_pending_workplace
+
+        clear_pending_workplace(session_id)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _allowed_actions(stage: str | None) -> frozenset[str]:
     """按 pending.stage 允许的 action；非法调用由状态机硬拒。"""
     if stage in (None, "", "done"):
@@ -327,8 +358,8 @@ def product_flow_hint(session_id: str) -> str | None:
     stage = pending.get("stage")
     if stage == "need_driver_no":
         return (
-            "# 商品售卖进行中：缺少司机编号。"
-            "请配置 LIMBS_TEST_DRIVER_NO 后重试 start/estimate；禁止 select/pay。"
+            "# 商品售卖进行中：服务端暂未配置试调司机号，无法预估。"
+            "不要向用户索要司机编号或环境变量名；说明稍后再试或联系运维；禁止 select/pay。"
         )
     if stage == "active_vip":
         vip = pending.get("active_vip") or {}
@@ -379,7 +410,7 @@ def _user_facing_reply(data: dict[str, Any]) -> str:
     if status == "sku_not_matched":
         return str(data.get("hint") or _sku_match_guide([]))
     if status == "need_driver_no":
-        return "缺少司机编号，暂时无法预估超级版商品。"
+        return "服务端暂未就绪司机身份，暂时无法预估超级版；请稍后重试，不要向用户要编号。"
     if status == "error":
         err = data.get("hint") or data.get("message") or data.get("error") or "请重试"
         return f"操作未成功：{err}"
@@ -695,11 +726,15 @@ def _estimate_and_cards(session_id: str, user_text: str) -> str:
     pending = _PENDING.get(session_id) or {}
     payload = _estimate_payload(pending)
     if payload is None:
+        logger.warning(
+            "[商品] 缺司机号，无法 estimate | sid=%s | 请在 brain/.env 配置试调司机号",
+            session_id,
+        )
         _PENDING[session_id] = {"stage": "need_driver_no", "original_text": user_text}
         return _json_out(
             {
                 "status": "need_driver_no",
-                "hint": "缺少司机编号：配置环境变量 LIMBS_TEST_DRIVER_NO 后重试",
+                "hint": "服务端暂未就绪司机身份，无法预估；请勿向用户索要司机编号，引导稍后重试",
             }
         )
     raw = _call_limbs("estimateProduct", payload)
@@ -777,6 +812,7 @@ def _estimate_and_cards(session_id: str, user_text: str) -> str:
         "options": options,
         "emit_options": True,
     }
+    _clear_peer_workplace_pending(session_id)
     return _json_out(
         {
             "status": "need_select_sku",
@@ -874,7 +910,7 @@ def _create_order_and_pay_card(session_id: str, sku_id: str, user_text: str) -> 
             {
                 "status": "error",
                 "error": "driver_no_required",
-                "hint": "缺少司机编号，无法下单",
+                "hint": "服务端暂未就绪司机身份，无法下单；请勿向用户索要编号",
             }
         )
     # 口语「买7天」常把 estimate 短路成 select：目录可能刚现拉、还没进 pending
@@ -1275,8 +1311,11 @@ async def product_purchase(
 
     与 product_purchase（下划线）不同：那是加载 .md；本工具推进状态机。
 
+    重要：司机编号由服务端自动注入，禁止向用户索要司机编号/编码。
+    用户说「买超级版/买卡」时立刻 action=start（或 estimate），不要先反问。
+
     action：
-    - start / estimate：先查生效中卡；无卡才出商品卡（需 LIMBS_TEST_DRIVER_NO）
+    - start / estimate：先查生效中卡；无卡才出商品卡（司机号服务端自动带）
     - select：按用户描述/sku_id 对齐本轮目录后下单；对不上返回 sku_not_matched
     - pay：order_id → 支付并出成功卡
     - cancel：退出

@@ -67,13 +67,27 @@ class Settings(BaseSettings):
     kb_low_confidence_hint: bool = True
     # 对话前检索向 Query 改写（LLM）；失败 fail-open。轻清洗始终执行。
     query_rewrite_enabled: bool = False
+    # 会话指代/省略补全（启发式默认开；LLM 可选）
+    query_contextualize_enabled: bool = True
     # 低置信后补救一轮：none 关闭；auto=Multi-Query 优先，必要时 HyDE
     kb_remediate_enabled: bool = True
     kb_remediate_mode: str = "auto"  # auto | multi_query | hyde
     kb_remediate_queries: int = 3
-    # 硬路由：启发式标签；true 时模糊样本可再走 LLM 精修
+    # 知识多跳：并列意图拆子查询再 Retrieve
+    kb_decompose_enabled: bool = True
+    kb_decompose_llm: bool = False
+    kb_decompose_max: int = 3
+    # 硬路由总开关；规则解析始终先跑，LLM 做最终判定（SKILL_ROUTER_LLM）
     skill_router_enabled: bool = True
-    skill_router_llm: bool = False
+    # true：模型判定主路径；false / 无 Key：回退规则结果
+    skill_router_llm: bool = True
+    # 混合竖线：按任务 DAG 真执行 + 结果融合
+    dag_executor_enabled: bool = True
+    dag_fusion_enabled: bool = True
+    # 统一抽槽校验 / 转人工提示
+    slot_guard_enabled: bool = True
+    # 商品售卖试调司机号（与环境变量 LIMBS_TEST_DRIVER_NO 同义；勿把名字暴露给用户）
+    limbs_test_driver_no: str = ""
 
     # --- 原生记忆库（按 userid UUID 隔离的个人事实）---
     bailian_memory_api_key: str = ""  # 记忆库专用 sk-；不要和知识库 Key 混用

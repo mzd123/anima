@@ -11,9 +11,10 @@
 一轮流式问答：
   chat_stream
     → astream_chat
-         → plan_turn（清洗/硬路由/任务计划/知识检索）
+         → plan_turn（清洗/指代补全/硬路由/子查询/知识检索）
          → chitchat|knowledge：直连 LLM
-         → tool|mixed：过滤工具子集后 ReAct.astream
+         → tool：过滤工具子集后 ReAct
+         → mixed：任务 DAG（知识→工具→融合）
          → _persist
 """
 
@@ -455,7 +456,12 @@ class DawnAgent:
             message,
             history_snippets=self._history_snippets_for_rewrite(history),
         )
-        route_text = prepared.cleaned or prepared.original or message
+        route_text = (
+            prepared.contextualized
+            or prepared.cleaned
+            or prepared.original
+            or message
+        )
         msgs: list[Any] = [SystemMessage(content=SYSTEM_PROMPT), *history]
         skip_kb = False
         if cfg.skill_router_enabled:
@@ -501,7 +507,78 @@ class DawnAgent:
             and not isinstance(self.llm, MockLLM)
             and bool(path_tools)
         )
-        if use_react:
+
+        # 按竖线执行（对标架构图四条 lane）
+        from app.agent import arch_trace
+
+        arch_trace.exec_banner(
+            turn.path,
+            detail=f"use_react={use_react} use_dag={turn.use_dag} tools={sorted(turn.allowed_tool_names)}",
+        )
+        if turn.use_dag and use_react:
+            import asyncio as _asyncio
+
+            from app.agent.dag_executor import execute_mixed_sync
+
+            def _run_react(msgs: list[Any], aug_system: str) -> str:
+                """DAG 内跑工具：必须 ainvoke。
+
+                productPurchase 等是 async StructuredTool；sync invoke 会报
+                「does not support sync invocation」。
+                """
+                graph = self.build_path_graph(
+                    tools=path_tools, system_prompt=aug_system
+                )
+
+                async def _ainv() -> Any:
+                    return await graph.ainvoke({"messages": msgs}, config=cfg)
+
+                result = _asyncio.run(_ainv())
+                return _last_ai_text(result.get("messages") or [])
+
+            arch_trace.step("EXEC", "混合竖线 → DAG 执行器（知识→工具→融合）")
+            dag = execute_mixed_sync(
+                llm=self.llm,
+                message=message,
+                route=turn.route,
+                hints=turn.hints,
+                history=history,
+                system_prompt=turn.system_prompt,
+                run_react=_run_react,
+            )
+            if dag.answer:
+                answer = dag.answer
+                arch_trace.step(
+                    "EXEC",
+                    "DAG 完成",
+                    fused=dag.fused,
+                    answer_len=len(answer),
+                )
+                prompt_tokens = estimate_messages_tokens(
+                    [HumanMessage(content=message)]
+                )
+                completion_tokens = estimate_tokens(answer)
+                total_tokens = prompt_tokens + completion_tokens
+            else:
+                arch_trace.step("EXEC", "DAG 无产物 → 回退单次 ReAct")
+                graph = self.build_path_graph(
+                    tools=path_tools, system_prompt=turn.system_prompt
+                )
+                input_msgs = build_messages(
+                    turn, history, message, embed_system=False
+                )
+                result = graph.invoke({"messages": input_msgs}, config=cfg)
+                out_msgs = result.get("messages") or []
+                answer = _last_ai_text(out_msgs)
+                prompt_tokens = estimate_messages_tokens(input_msgs)
+                completion_tokens = estimate_tokens(answer)
+                total_tokens = prompt_tokens + completion_tokens
+        elif use_react:
+            arch_trace.step(
+                "EXEC",
+                "工具竖线 → ReAct",
+                tools=[getattr(t, "name", "?") for t in path_tools],
+            )
             graph = self.build_path_graph(
                 tools=path_tools, system_prompt=turn.system_prompt
             )
@@ -522,6 +599,10 @@ class DawnAgent:
                 completion_tokens = estimate_tokens(answer)
                 total_tokens = prompt_tokens + completion_tokens
         else:
+            arch_trace.step(
+                "EXEC",
+                f"【{arch_trace.path_cn(turn.path)}】竖线 → 直连 LLM（无 ReAct）",
+            )
             assembled = build_messages(turn, history, message, embed_system=True)
             result = self.llm.invoke(assembled, config=cfg)
             answer = getattr(result, "content", str(result))
@@ -532,6 +613,9 @@ class DawnAgent:
                 total_tokens = prompt_tokens + completion_tokens
 
         latency_ms = int((time.time() - started) * 1000)
+        arch_trace.done_banner(
+            turn.path, latency_ms=latency_ms, answer_len=len(answer or "")
+        )
         self._persist(
             userid=userid,
             session_id=sid,
@@ -619,9 +703,16 @@ async def astream_chat(
         consume_product_options_for_emit,
         try_handle_product_client_event,
     )
-    from app.agent.skills import ensure_refund_options_after_turn, set_current_session_id
+    from app.agent.skills import (
+        ensure_refund_options_after_turn,
+        set_current_session_id,
+        try_handle_refund_client_event,
+    )
     from app.agent.trace import begin_nested_trace, drain_nested_events, end_nested_trace
-    from app.agent.workplace_skill import consume_workplace_options_for_emit
+    from app.agent.workplace_skill import (
+        consume_workplace_options_for_emit,
+        try_handle_workplace_client_event,
+    )
 
     # ========== ① 开场准备（进 ReAct 之前）==========
     # agent ≈ 进程内单例 Service（里面挂着 LLM + 工具图）
@@ -720,16 +811,26 @@ async def astream_chat(
                 await asyncio.sleep(0)
 
     try:
-        # ========== ①b 商品/支付卡点击旁路（跳过 ReAct）==========
+        # ========== ①b 卡片点击旁路（跳过 ReAct）==========
         bypass = try_handle_product_client_event(sid, message, client_event)
+        if not bypass:
+            bypass = try_handle_workplace_client_event(sid, message, client_event)
+        if not bypass:
+            bypass = try_handle_refund_client_event(sid, message, client_event)
         if bypass:
             answer = str(bypass.get("answer") or "")
             options = list(bypass.get("options") or [])
-            action_line = str(bypass.get("action_line") or "商品卡旁路")
+            action_line = str(bypass.get("action_line") or "卡片旁路")
+            if "报修" in action_line:
+                status_msg = "正在处理报修…"
+            elif "退款" in action_line:
+                status_msg = "正在处理退款…"
+            else:
+                status_msg = "正在处理选购…"
             yield {
                 "type": "status",
                 "phase": "generating",
-                "message": "正在处理选购…",
+                "message": status_msg,
             }
             await asyncio.sleep(0)
             evt = _emit_action(action_line)
@@ -789,30 +890,65 @@ async def astream_chat(
         turn, history = await asyncio.to_thread(
             agent.plan_turn, message, sid, userid
         )
+        from app.agent import arch_trace
+
+        lane_cn = arch_trace.path_cn(turn.path)
+        arch_trace.exec_banner(
+            turn.path,
+            detail=arch_trace.path_exec_desc(turn.path),
+        )
+        # 前端也能看见「本轮是哪条竖线」
+        yield {
+            "type": "status",
+            "phase": "routed",
+            "path": turn.path,
+            "message": f"本轮竖线【{lane_cn}】：{arch_trace.path_exec_desc(turn.path)}",
+        }
+        await asyncio.sleep(0)
+
         use_react = bool(
             turn.use_react
             and not isinstance(agent.llm, MockLLM)
             and turn.allowed_tool_names
         )
+        path_tools = filter_tools(agent.tools, turn.allowed_tool_names) if use_react else []
+        if use_react and not path_tools:
+            use_react = False
+
+        # 流式路径：混合竖线也走 ReAct.astream（保留思考/工具轨迹）。
+        # 同步 DAG（execute_mixed_sync）只给 ask() 用；在这里跑会：
+        # 1) 吞掉 thinking/tool SSE；2) graph.invoke 调异步工具报
+        #   「StructuredTool does not support sync invocation」。
         path_graph = None
         if use_react:
-            path_tools = filter_tools(agent.tools, turn.allowed_tool_names)
-            if not path_tools:
-                use_react = False
-            else:
-                path_graph = agent.build_path_graph(
-                    tools=path_tools, system_prompt=turn.system_prompt
+            path_graph = agent.build_path_graph(
+                tools=path_tools, system_prompt=turn.system_prompt
+            )
+            if turn.use_dag:
+                arch_trace.step(
+                    "EXEC",
+                    "混合竖线流式执行：任务计划已注入 System，走 ReAct.astream（可见思考/工具）",
                 )
-
         input_msgs = build_messages(
             turn, history, message, embed_system=not use_react
         )
         yield {
             "type": "status",
             "phase": "generating",
-            "message": f"正在执行（{turn.path}）…",
+            "path": turn.path,
+            "message": f"【{lane_cn}】正在执行…",
         }
         await asyncio.sleep(0)
+        if turn.path == "chitchat":
+            arch_trace.step("EXEC", "闲聊竖线 → 直连 LLM，跳过知识库与工具")
+        elif turn.path == "knowledge":
+            arch_trace.step("EXEC", "知识竖线 → 直连 LLM 生成回答")
+        elif use_react:
+            arch_trace.step(
+                "EXEC",
+                "工具/混合竖线 → 流式 ReAct",
+                tools=[getattr(t, "name", "?") for t in path_tools],
+            )
 
         if not use_react or path_graph is None:
             # —— 竖线：闲聊 / 知识 / Mock —— 直连 LLM，无工具循环
@@ -969,6 +1105,13 @@ async def astream_chat(
             total_tokens = prompt_tokens + completion_tokens
 
         latency_ms = int((time.time() - started) * 1000)
+        from app.agent import arch_trace as _arch
+
+        _arch.done_banner(
+            getattr(turn, "path", "?") if "turn" in locals() else "?",
+            latency_ms=latency_ms,
+            answer_len=len(answer or ""),
+        )
         # 从 segments 抽出扁平列表，兼容旧前端 / meta 字段
         thinking_store = [
             s["content"]

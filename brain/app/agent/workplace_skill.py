@@ -85,6 +85,89 @@ def workplace_owns_session(session_id: str) -> bool:
     return bool(session_id and _PENDING.get(session_id))
 
 
+def clear_pending_workplace(session_id: str) -> None:
+    """清掉报修 pending（买卡流程启动时互斥调用）。"""
+    if session_id:
+        _PENDING.pop(session_id, None)
+
+
+def _clear_peer_product_pending(session_id: str) -> None:
+    """报修推进时清掉同会话买卡 sticky pending，避免工具白名单被商品锁死。"""
+    if not session_id:
+        return
+    try:
+        from app.agent.product_skill import clear_pending_product
+
+        clear_pending_product(session_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("clear peer product pending skipped: %s", exc)
+
+
+def _user_facing_workplace_reply(data: dict[str, Any]) -> str:
+    """卡片旁路时不经 LLM，按状态机结果生成对用户话术。"""
+    status = str(data.get("status") or "")
+    if status == "need_select_asset":
+        return "请从下方卡片中选择需要报修的设备。"
+    if status == "need_select_seat":
+        return "已为您列出附近可选工位，请点击卡片选择。"
+    if status == "asset_selected":
+        aid = data.get("assetId") or ""
+        tip = data.get("type") or data.get("model") or aid
+        return f"已选择「{tip}」，请补充故障现象（例如：黑屏、没网）。"
+    if status == "empty_assets":
+        return "该工位下暂无登记设备，请换一个工位或联系管理员。"
+    if status == "cancelled":
+        return "已取消本次报修。"
+    if status == "error":
+        err = data.get("error") or data.get("hint") or "请重试"
+        return f"操作未成功：{err}"
+    return str(data.get("hint") or "请继续。")
+
+
+def try_handle_workplace_client_event(
+    session_id: str,
+    message: str,
+    client_event: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """工位/资产卡点击旁路：命中则推进状态机并返回 answer/options；否则 None 走 LLM。"""
+    if not isinstance(client_event, dict):
+        return None
+    kind = str(client_event.get("kind") or "").strip().lower()
+    sid = (session_id or "").strip()
+    if not sid or kind not in {"seat", "asset"}:
+        return None
+    pending = _PENDING.get(sid) or {}
+    if not pending:
+        return None
+
+    oid = str(client_event.get("orderId") or message or "").strip()
+    if not oid:
+        return None
+
+    # seat 卡必须处在 pick_seat；asset 卡应已有 assets 列表
+    if kind == "seat" and pending.get("mode") != "pick_seat":
+        # 仍允许 T3-xx 形态走 select（confirm 后误点工位卡的兜底）
+        if not re.match(r"^T\d+-", oid, re.I):
+            return None
+    if kind == "asset" and not pending.get("assets") and pending.get("mode") == "pick_seat":
+        return None
+
+    raw = run_workplace_repair(
+        message or oid, action="select", asset_id=oid, session_id=sid
+    )["answer"]
+    data = _parse_json(raw) if isinstance(raw, str) else None
+    if not isinstance(data, dict):
+        data = {"status": "error", "error": "bad_bypass_payload"}
+    options = consume_workplace_options_for_emit(sid)
+    return {
+        "answer": _user_facing_workplace_reply(data),
+        "options": options,
+        "tool_json": raw if isinstance(raw, str) else json.dumps(data, ensure_ascii=False),
+        "action_line": f"报修卡旁路 select {kind}={oid}",
+        "status": data.get("status"),
+    }
+
+
 def _norm_action(action: str) -> str:
     """模型可能填 yes/other 等别名，归一成状态机枚举；非法则当 start。"""
     a = (action or "").strip().lower()
@@ -268,6 +351,7 @@ def _list_assets_for_seat(session_id: str, building: str, seat: str, user_text: 
         "emit_options": True,  # 标记：本轮结束要推卡片
         "assets": assets,  # select 时本地匹配，少打一次 getSeatAsset
     }
+    _clear_peer_product_pending(session_id)
     return json.dumps(
         {
             "status": "need_select_asset",
@@ -340,6 +424,7 @@ def run_workplace_repair(
             "emit_options": True,
             "mode": "pick_seat",  # select 时据此判断「选的是工位不是资产」
         }
+        _clear_peer_product_pending(sid)
         return {
             "answer": json.dumps(
                 {
@@ -482,6 +567,7 @@ def run_workplace_repair(
             "symptom": symptom,
             "urgency": urgency or "normal",
         }
+        _clear_peer_product_pending(sid)
     return {
         "answer": json.dumps(
             {

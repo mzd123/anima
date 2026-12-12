@@ -1,8 +1,13 @@
 """
 知识召回低置信补救：Multi-Query / HyDE（各最多补救一轮）。
 
-时机：首轮 Retrieve 之后、判定置信不足时。
+时机：首轮 Retrieve 之后、判定置信不足时（行业架构图「按需补救」节点）。
 约定：失败 fail-open，返回原 hits；不在此阶段做业务回答。
+
+Java 对照：
+  remediate_retrieve ≈ RemediationService.retryOnce(query, firstHits, mode)
+  multi_query_variants ≈ 生成 N 条变体后并行 Retrieve 再 merge
+  hyde_passage ≈ Query2Doc：先写假想段落再拿去检索
 """
 
 from __future__ import annotations
@@ -158,6 +163,7 @@ def remediate_retrieve(
     from app.core.config import settings
 
     if not settings.kb_remediate_enabled:
+        logger.debug("[知识补救] 关闭，直接返回首轮 hits")
         return first_hits, "none"
 
     q = (query or "").strip()
@@ -166,22 +172,36 @@ def remediate_retrieve(
 
     use = (mode or settings.kb_remediate_mode or "auto").strip().lower()
     first_best = _best_score(first_hits)
+    logger.info(
+        "[知识补救] ▶ 开始 | mode=%s first_hits=%s first_top=%s | q=%r",
+        use,
+        len(first_hits),
+        first_best,
+        q[:80],
+    )
 
     candidates: list[tuple[str, list[KbHit]]] = []
 
     if use in ("auto", "multi_query", "multi"):
         variants = multi_query_variants(q, n=max(2, min(settings.kb_remediate_queries, 5)))
+        logger.info("[知识补救] Multi-Query 变体 n=%s | %s", len(variants), variants)
         mq_hits = retrieve_merged(variants)
+        logger.info("[知识补救] Multi-Query 命中 %s 条 | top=%s", len(mq_hits), _best_score(mq_hits))
         candidates.append(("multi_query", mq_hits))
 
     if use in ("auto", "hyde"):
         passage = hyde_passage(q)
         if passage:
             # Query2Doc 风格：原 query + 假想段落
+            logger.info("[知识补救] HyDE 假想段落长度=%s | 预览=%r", len(passage), passage[:60])
             hyde_hits = retrieve_merged([passage, f"{q}\n{passage}"])
+            logger.info("[知识补救] HyDE 命中 %s 条 | top=%s", len(hyde_hits), _best_score(hyde_hits))
             candidates.append(("hyde", hyde_hits))
+        else:
+            logger.info("[知识补救] HyDE 未生成假想段落，跳过")
 
     if not candidates:
+        logger.info("[知识补救] ◀ 无候选策略，沿用首轮")
         return first_hits, "none"
 
     best_name = "none"
@@ -203,10 +223,12 @@ def remediate_retrieve(
 
     if best_name != "none":
         logger.info(
-            "[知识补救] strategy=%s first_top=%s new_n=%s",
+            "[知识补救] ◀ 采用策略=%s | first_top=%s → new_n=%s new_top=%s",
             best_name,
             first_best,
             len(best_hits),
+            best_score,
         )
         return best_hits, best_name
+    logger.info("[知识补救] ◀ 补救未优于首轮，沿用原 hits")
     return first_hits, "none"

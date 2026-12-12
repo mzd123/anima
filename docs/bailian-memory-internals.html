@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>百炼记忆库 · 时序图</title>
+  <style>
+    :root {
+      --bg: #070d14;
+      --ink: #e8eef7;
+      --muted: #90a4bc;
+      --line: #3a5168;
+      --card: #0e1824;
+      --stroke: rgba(144, 164, 188, 0.35);
+      --write: #3dd6c6;
+      --read: #f0b429;
+      --inner: #5b9dff;
+      --cols: 6;
+      --label-w: 56px;
+      --gap: 0px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      font-family: "IBM Plex Sans", "PingFang SC", "Noto Sans SC", sans-serif;
+      background:
+        radial-gradient(900px 420px at 20% -8%, #153044 0%, transparent 55%),
+        linear-gradient(180deg, var(--bg), #04080c);
+    }
+    header {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 28px 24px 8px;
+    }
+    header h1 { margin: 0 0 8px; font-size: 22px; font-weight: 650; }
+    header p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.65;
+      max-width: 860px;
+    }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin: 18px 0 0;
+      flex-wrap: wrap;
+    }
+    .tabs button {
+      border: 1px solid var(--stroke);
+      background: rgba(255,255,255,0.03);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 7px 14px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .tabs button.active {
+      color: var(--ink);
+      border-color: rgba(61, 214, 198, 0.55);
+      background: rgba(61, 214, 198, 0.12);
+    }
+    .panel { display: none; }
+    .panel.active { display: block; }
+
+    .seq-wrap {
+      max-width: 1200px;
+      margin: 12px auto 28px;
+      padding: 0 16px 24px;
+      overflow-x: auto;
+    }
+
+    /* ===== Sequence canvas: label + N equal columns ===== */
+    .seq {
+      --n: 6;
+      position: relative;
+      min-width: 1040px;
+      padding-bottom: 24px;
+    }
+
+    .actors, .row-grid {
+      display: grid;
+      grid-template-columns: var(--label-w) repeat(var(--n), minmax(0, 1fr));
+      column-gap: var(--gap);
+      align-items: stretch;
+    }
+
+    .actors {
+      position: sticky;
+      top: 0;
+      z-index: 4;
+      background: linear-gradient(180deg, rgba(7,13,20,0.98) 70%, rgba(7,13,20,0.75));
+      padding-bottom: 8px;
+    }
+    .actors .pad { /* label column spacer */ }
+    .actor {
+      text-align: center;
+      border: 1px solid var(--stroke);
+      background: var(--card);
+      border-radius: 10px;
+      padding: 10px 6px;
+      min-height: 72px;
+      margin: 0 6px;
+    }
+    .actor .name { font-size: 12.5px; font-weight: 650; margin-bottom: 3px; }
+    .actor .desc { font-size: 10.5px; color: var(--muted); line-height: 1.35; }
+
+    /* lifelines drawn as background behind rows */
+    .lifelines {
+      position: absolute;
+      left: var(--label-w);
+      right: 0;
+      top: 88px;
+      bottom: 16px;
+      display: grid;
+      grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+      pointer-events: none;
+      z-index: 0;
+    }
+    .lifelines i {
+      position: relative;
+    }
+    .lifelines i::before {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      transform: translateX(-50%);
+      background: repeating-linear-gradient(
+        180deg,
+        var(--line) 0 7px,
+        transparent 7px 14px
+      );
+      opacity: 0.7;
+    }
+
+    .steps {
+      position: relative;
+      z-index: 1;
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+
+    .row-label {
+      font-size: 11px;
+      color: var(--muted);
+      text-align: right;
+      padding-top: 6px;
+      padding-right: 8px;
+    }
+
+    /* Arrow sits in the same grid as actors — from/to columns */
+    .arrow-cell {
+      position: relative;
+      height: 22px;
+      grid-column: 2 / -1; /* spans all actor columns; inner bar positioned by % of N */
+    }
+    .arrow-bar {
+      position: absolute;
+      top: 10px;
+      height: 2px;
+      border-radius: 1px;
+      overflow: hidden;
+    }
+    .arrow-bar::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: repeating-linear-gradient(
+        90deg,
+        transparent 0 7px,
+        currentColor 7px 12px
+      );
+      animation: flow 1s linear infinite;
+    }
+    .arrow-bar.leftward::after { animation-direction: reverse; }
+    .arrow-bar.write, .arrow-hd.write { color: var(--write); background: rgba(61,214,198,0.25); }
+    .arrow-bar.read, .arrow-hd.read { color: var(--read); background: rgba(240,180,41,0.25); }
+    .arrow-bar.inner, .arrow-hd.inner { color: var(--inner); background: rgba(91,157,255,0.25); }
+
+    .arrow-hd {
+      position: absolute;
+      top: 5px;
+      width: 0;
+      height: 0;
+      border-top: 6px solid transparent;
+      border-bottom: 6px solid transparent;
+    }
+    .arrow-hd.to-right { border-left: 9px solid currentColor; }
+    .arrow-hd.to-left { border-right: 9px solid currentColor; }
+
+    /* self-call: short vertical tick centered on a column */
+    .self-tick {
+      position: absolute;
+      top: 2px;
+      width: 14px;
+      height: 18px;
+      border: 2px solid currentColor;
+      border-bottom: none;
+      border-radius: 4px 4px 0 0;
+      transform: translateX(-50%);
+    }
+    .self-tick.write { color: var(--write); }
+    .self-tick.inner { color: var(--inner); }
+    .self-tick.read { color: var(--read); }
+
+    .card {
+      grid-column: 2 / -1;
+      margin: 0 6px;
+      border: 1px solid var(--stroke);
+      background: rgba(14, 24, 36, 0.94);
+      border-radius: 11px;
+      padding: 12px 14px 14px;
+    }
+    .card.write { border-left: 3px solid var(--write); }
+    .card.read { border-left: 3px solid var(--read); }
+    .card.inner { border-left: 3px solid var(--inner); }
+    .card .fromto { font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+    .card .fromto b { color: var(--ink); font-weight: 600; }
+    .card h3 { margin: 0 0 10px; font-size: 14px; font-weight: 650; }
+    .card dl {
+      margin: 0;
+      display: grid;
+      grid-template-columns: 52px 1fr;
+      gap: 7px 10px;
+      font-size: 12px;
+      line-height: 1.55;
+    }
+    .card dt {
+      margin: 0;
+      color: #7dd3c7;
+      font-weight: 650;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      padding-top: 1px;
+    }
+    .card.read dt { color: #f0c14b; }
+    .card.inner dt { color: #8bb7ff; }
+    .card dd {
+      margin: 0;
+      color: var(--muted);
+    }
+    .card dd b { color: #d7e6f7; font-weight: 600; }
+    .card code {
+      color: #cde8ff;
+      background: rgba(255,255,255,0.05);
+      padding: 0 4px;
+      border-radius: 3px;
+      font-size: 11px;
+    }
+    .card ul {
+      margin: 4px 0 0;
+      padding-left: 18px;
+    }
+    .card li { margin: 2px 0; }
+
+    @keyframes flow { to { transform: translateX(20px); } }
+
+    .note {
+      max-width: 1200px;
+      margin: 0 auto 40px;
+      padding: 0 24px;
+      color: var(--muted);
+      font-size: 12.5px;
+      line-height: 1.7;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>百炼长期记忆 · 时序图</h1>
+    <p>
+      箭头按角色列中心对齐。每一步用 <b style="color:var(--ink)">目的 / 输入 / 怎么做 / 输出 / 注意</b> 写清动作细节。
+      可切换写入抽取与检索召回。
+    </p>
+    <div class="tabs">
+      <button type="button" class="active" data-tab="write">① 写入 / 抽取时序</button>
+      <button type="button" data-tab="read">② 检索 / 召回时序</button>
+    </div>
+  </header>
+
+  <section class="panel active" id="tab-write">
+    <div class="seq-wrap">
+      <div class="seq" data-n="6">
+        <div class="actors">
+          <div class="pad"></div>
+          <div class="actor"><div class="name">调用方</div><div class="desc">App / SDK<br/>发 HTTP</div></div>
+          <div class="actor"><div class="name">API 网关</div><div class="desc">鉴权限流<br/>路由</div></div>
+          <div class="actor"><div class="name">规则引擎</div><div class="desc">library / user<br/>project 规则</div></div>
+          <div class="actor"><div class="name">抽取模型</div><div class="desc">划粉<br/>ADD/UPD/DEL</div></div>
+          <div class="actor"><div class="name">索引服务</div><div class="desc">向量化<br/>建索引</div></div>
+          <div class="actor"><div class="name">记忆存储</div><div class="desc">Memory<br/>Nodes</div></div>
+        </div>
+        <div class="lifelines" aria-hidden="true">
+          <i></i><i></i><i></i><i></i><i></i><i></i>
+        </div>
+        <div class="steps" id="steps-write"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="tab-read">
+    <div class="seq-wrap">
+      <div class="seq" data-n="6">
+        <div class="actors">
+          <div class="pad"></div>
+          <div class="actor"><div class="name">调用方</div><div class="desc">App<br/>对话前召回</div></div>
+          <div class="actor"><div class="name">API 网关</div><div class="desc">鉴权限流<br/>search</div></div>
+          <div class="actor"><div class="name">查询编码</div><div class="desc">messages<br/>→ query 向量</div></div>
+          <div class="actor"><div class="name">向量检索</div><div class="desc">过滤 + ANN<br/>初召回</div></div>
+          <div class="actor"><div class="name">Rerank</div><div class="desc">Pro 精排<br/>Lite 跳过</div></div>
+          <div class="actor"><div class="name">记忆存储</div><div class="desc">读节点<br/>回传</div></div>
+        </div>
+        <div class="lifelines" aria-hidden="true">
+          <i></i><i></i><i></i><i></i><i></i><i></i>
+        </div>
+        <div class="steps" id="steps-read"></div>
+      </div>
+    </div>
+  </section>
+
+  <p class="note">
+    列索引从 0 起：写入里 0=调用方 … 5=记忆存储。箭头 left/width 用
+    <code>((from+0.5)/N)*100%</code> → <code>((to+0.5)/N)*100%</code> 计算，与生命线中点重合。
+  </p>
+
+  <script>
+    /**
+     * from/to: actor column index 0..N-1
+     * kind: write | read | inner
+     * self: if true, draw self-call tick on `from` column (to ignored)
+     */
+    function arrowHTML(from, to, kind, self = false) {
+      const n = 6;
+      if (self) {
+        const left = ((from + 0.5) / n) * 100;
+        return `
+          <div class="arrow-cell">
+            <div class="self-tick ${kind}" style="left:${left}%"></div>
+          </div>`;
+      }
+      const a = Math.min(from, to);
+      const b = Math.max(from, to);
+      const left = ((a + 0.5) / n) * 100;
+      const right = ((b + 0.5) / n) * 100;
+      const width = right - left;
+      const leftward = to < from;
+      const headLeft = leftward ? left : right;
+      const headClass = leftward ? "to-left" : "to-right";
+      // head sits just past the end of the bar, centered on target lifeline
+      // tip must sit on target lifeline center:
+      // to-right triangle tip = style.left + 9px → left = right% - 9px
+      // to-left  triangle tip = style.left       → left = left%
+      const headStyle = leftward
+        ? `left:${left}%`
+        : `left:calc(${right}% - 9px)`;
+      return `
+        <div class="arrow-cell">
+          <div class="arrow-bar ${kind}${leftward ? " leftward" : ""}"
+               style="left:${left}%; width:${width}%"></div>
+          <div class="arrow-hd ${headClass} ${kind}" style="${headStyle}"></div>
+        </div>`;
+    }
+
+    function stepHTML({ t, from, to, kind, self, fromto, title, purpose, input, how, output, note }) {
+      return `
+        <div class="row-grid">
+          <div class="row-label">${t}</div>
+          ${arrowHTML(from, to, kind, self)}
+          <div class="card ${kind}">
+            <div class="fromto">${fromto}</div>
+            <h3>${title}</h3>
+            <dl>
+              <dt>目的</dt><dd>${purpose}</dd>
+              <dt>输入</dt><dd>${input}</dd>
+              <dt>怎么做</dt><dd>${how}</dd>
+              <dt>输出</dt><dd>${output}</dd>
+              ${note ? `<dt>注意</dt><dd>${note}</dd>` : ""}
+            </dl>
+          </div>
+        </div>`;
+    }
+
+    const writeSteps = [
+      {
+        t: "t1", from: 0, to: 1, kind: "write",
+        fromto: "<b>调用方</b> → <b>API 网关</b>",
+        title: "发起写入：POST /add 或 /add-async",
+        purpose: "把「一段对话」或「一段要强制记住的原文」交给百炼记忆库，请求服务端抽取/落库。",
+        input: `HTTP POST 到 <code>https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api/v2/apps/memory/add</code>
+          或 <code>.../add-async</code>。<br/>
+          Header：<code>Authorization: Bearer &lt;API Key&gt;</code>，<code>Content-Type: application/json</code>。<br/>
+          Body 关键字段：
+          <ul>
+            <li><b>user_id</b>（必填）：记忆实体 ID，一级隔离键，通常是业务用户 UUID</li>
+            <li><b>messages</b> 与 <b>custom_content</b> 二选一（至少一个）</li>
+            <li><b>messages[]</b>：<code>role</code>=user/assistant/tool；<code>content</code> 文本或 text+image_url；assistant 可带 OpenAI 格式 <code>tool_calls</code></li>
+            <li><b>custom_content</b>：字符串，表示「不要抽，直接当记忆存」</li>
+            <li>可选：<code>memory_library_id</code>（不传用默认库）、<code>project_id</code> 或 <code>project_ids</code>（最多 5 个规则）、
+              <code>profile_schema</code>、<code>extract_mode</code>、<code>meta_data</code>；
+              skill 直存时还要 <code>skill_name/description/tags</code></li>
+          </ul>`,
+        how: `调用方组装本轮（或若干轮）对话 JSON，选定同步还是异步接口后发出。
+          同步适合要立刻拿到抽取结果；异步适合耗时长的 intelligent 抽取，避免超时。`,
+        output: "请求进入网关；本步尚无业务结果，只产生一次 HTTP 调用。",
+        note: "messages 条数官方约上限 50；同时传 messages 与 custom_content 时，服务端以 custom_content 为准（CLI 文档明确）。",
+      },
+      {
+        t: "t2", from: 1, to: 1, kind: "inner", self: true,
+        fromto: "<b>API 网关</b>（自调用）",
+        title: "鉴权、限流、选同步 / 异步执行模型",
+        purpose: "确认调用合法、不被打爆，并决定「这次是卡住等抽完」还是「丢进任务队列」。",
+        input: "HTTP 请求头里的 API Key、Workspace、目标路径（/add 或 /add-async）、请求体。",
+        how: `<ul>
+            <li><b>鉴权：</b>校验 Bearer Key 属于该 Workspace；不匹配则拒绝</li>
+            <li><b>限流：</b>账号级 add 约 120 QPM，全接口合计约 ≤3000 QPM；超限返回限流错误</li>
+            <li><b>同步 /add：</b>网关挂起连接，等抽取+落库完成后一次性返回 memory_nodes</li>
+            <li><b>异步 /add-async：</b>登记任务，立即返回 <code>event_id</code>；内部状态机
+              PENDING → RUNNING → SUCCEEDED / FAILED / UNRECORDED；
+              调用方用 <code>GET /events/{event_id}</code> 轮询，result 里拿变更</li>
+          </ul>`,
+        output: "同步：进入后续抽取链路并最终回包。异步：先回 event_id + events[] 状态快照，抽取在后台继续。",
+        note: "官方主推异步。同步在偏重抽取场景可能超时；异步未 SUCCEEDED 前 Search 可能暂时召不到刚写的内容。",
+      },
+      {
+        t: "t3", from: 1, to: 2, kind: "write",
+        fromto: "<b>API 网关</b> → <b>规则引擎</b>",
+        title: "绑定库 / 人 / 规则，并对输入分流与预处理",
+        purpose: "弄清「写到哪个库、属于谁、按哪套规则抽」，并决定走抽取还是直存。",
+        input: "已鉴权的请求体：user_id、library、project、messages 或 custom_content、可选画像参数。",
+        how: `<ul>
+            <li><b>绑库：</b><code>memory_library_id</code> 有则用之，无则默认记忆库</li>
+            <li><b>绑人：</b><code>user_id</code> 作为记忆实体，不同用户记忆物理隔离</li>
+            <li><b>绑规则：</b><code>project_id</code>/<code>project_ids</code> = 控制台「事实/技能片段规则」ID；
+              不传则用库内默认项目规则；消息抽取最多 5 个规则并行</li>
+            <li><b>分流 A · custom_content：</b>标记 bypass 抽取，原文将直接成为节点 content
+              （不可与多 project_ids 并行那套混用）</li>
+            <li><b>分流 B · messages：</b>做预处理——校验 role；文本/多模态 content 规范化；
+              <b>tool / tool_calls 仅保留给 skill 抽取</b>，抽 observation/画像时会过滤工具消息；
+              未开通多模态的项目忽略 image_url</li>
+          </ul>`,
+        output: "一份「作用域上下文 + 干净输入 + 路径标记（抽取|直存）」交给规则引擎加载配置。",
+        note: "project_id 不是随意业务标签，而是记忆规则 ID；传错规则会抽到另一套指令/过期策略下。",
+      },
+      {
+        t: "t4", from: 2, to: 2, kind: "inner", self: true,
+        fromto: "<b>规则引擎</b>（自调用）",
+        title: "加载记忆规则：决定「怎么划粉」",
+        purpose: "把控制台配置的抽取策略读出来，作为抽取模型的系统约束。",
+        input: "library_id + project_id(s) + 可选 profile_schema / extract_mode。",
+        how: `<ul>
+            <li><b>事实记忆规则</b>（每个库最多 50 条，预置「默认项目」不可删可改，默认 180 天）：读取
+              规则名称、规则指令（默认指令或自定义指令）、是否自动更新（默认开）、
+              过期时间（7/30/180/永久）、<code>plan_version=Pro|Lite</code></li>
+            <li><b>Add 档位：</b>Pro/Lite 由规则上的 plan_version 决定（影响抽取质量与计费），不是 Search 请求参数</li>
+            <li><b>画像规则：</b>若传了 profile_schema，加载字段列表（name / description / default_value）
+              及抽取场景 efficient|intelligent</li>
+            <li><b>extract_mode=profile_only：</b>本任务只抽画像，不抽普通 observation 片段（需同时有 schema + messages）</li>
+          </ul>`,
+        output: "规则指令文本 + 自动更新开关 + 过期策略 + 抽取档位 +（可选）画像模板，绑定到本次任务。",
+        note: "「自动划粉」的松紧，主要靠这里的规则指令与是否自动更新；不是调用方在 body 里列字段白名单。",
+      },
+      {
+        t: "t5", from: 2, to: 3, kind: "write",
+        fromto: "<b>规则引擎</b> → <b>抽取模型</b>",
+        title: "提交抽取任务，或走原文直存旁路",
+        purpose: "真正开始「从对话提炼记忆」或「跳过模型直接落一条」。",
+        input: "预处理后的 messages（或 custom_content）+ 已加载的规则包 + user 作用域。",
+        how: `<ul>
+            <li><b>messages 路径：</b>把对话上下文与规则指令一并交给抽取模型；
+              模型需要理解「哪些信息值得长期保留」，并（在自动更新开启时）对照该 user 已有节点做增删改判断</li>
+            <li><b>custom_content 路径：</b>不调用抽取模型；内容原样作为节点。
+              若目标规则类型是 skill，还必须同时提供 skill_name、skill_description、skill_tags</li>
+            <li><b>多 project：</b>异步接口可对多个规则并行起任务，events[] 里每条带 resource_id/resource_type</li>
+          </ul>`,
+        output: "抽取路径：进入模型推理。直存路径：生成待写入的节点草稿（无 ADD/UPDATE 推理）。",
+        note: "直存适合运营补录明确事实；对话理解类记忆应走 messages，否则不会自动压缩/去重。",
+      },
+      {
+        t: "t6", from: 3, to: 3, kind: "inner", self: true,
+        fromto: "<b>抽取模型</b>（自调用）",
+        title: "划粉：产出 observation / skill / profile 变更集",
+        purpose: "把自然语言对话变成可存储、可检索的记忆变更（这是百炼记忆「智能」所在）。",
+        input: "对话 messages + 规则指令 + 该用户已有相关记忆（用于自动更新比对）+ 可选画像模板。",
+        how: `<ul>
+            <li><b>observation（事实记忆）：</b>按规则指令抽取事件/偏好/约束等自由文本片段；search 默认只查这类</li>
+            <li><b>skill（技能记忆）：</b>结合 tool_calls / tool 结果沉淀可复用技能；异步 resource_type 可为 skill / custom_skill</li>
+            <li><b>user_profile（画像）：</b>按 schema 字段填结构化属性（描述引导抽什么）；不是一条自由文本 observation</li>
+            <li><b>生命周期对齐：</b>新信息 → event=<code>ADD</code>；修正旧事实 → <code>UPDATE</code>（可带回 old_content）；
+              矛盾或过时 → <code>DELETE</code>。一次调用可混合返回多条</li>
+            <li><b>档位：</b>规则 Pro 抽取质量更高更贵；Lite 更轻。与 Search 的 plan_version 无关</li>
+          </ul>`,
+        output: "变更列表：每项含拟写入的 content、memory_type、event（ADD/UPDATE/DELETE）、关联 project 等。",
+        note: "调用方不能精确指定「只记订单号」——除非改规则指令/画像字段，或改用 custom_content 自己写死句子。",
+      },
+      {
+        t: "t7", from: 3, to: 4, kind: "write",
+        fromto: "<b>抽取模型</b> → <b>索引服务</b>",
+        title: "对新 / 改节点做向量化，维护可检索索引",
+        purpose: "让之后的 Search 能按语义相似度找到这些记忆，而不是只靠精确关键词。",
+        input: "变更集里需要 ADD/UPDATE 的节点正文（及多模态描述等）；DELETE 的 node_id。",
+        how: `<ul>
+            <li>对 content 做 embedding，写入该 <b>library + user_id（+ project）</b> 作用域下的向量索引</li>
+            <li>UPDATE：更新向量，使其与新 content 一致</li>
+            <li>DELETE：从索引删除对应向量，避免检索仍命中已删记忆</li>
+          </ul>
+          官方不暴露具体 embedding 模型名；行为上等价「可 ANN 检索的记忆向量库」。`,
+        output: "索引侧与节点内容对齐的向量记录（或删除确认）。",
+        note: "索引未就绪时立刻 Search，可能短暂召不回——异步场景更明显。",
+      },
+      {
+        t: "t8", from: 4, to: 5, kind: "write",
+        fromto: "<b>索引服务</b> → <b>记忆存储</b>",
+        title: "持久化 Memory Node（及画像）",
+        purpose: "把记忆变成可 List/Get/Update/Delete 的长期数据。",
+        input: "已对齐索引的节点变更；过期策略来自规则。",
+        how: `<ul>
+            <li>写入/更新节点字段：<code>memory_node_id</code>、<code>content</code>、<code>memory_type</code>、
+              <code>status</code>、<code>created_at</code>、<code>updated_at</code>、<code>timestamp</code>、
+              <code>meta_data</code>、<code>project_id</code>、可选 multimodal 信息等</li>
+            <li>按规则设置过期（7/30/180/永久）；到期后不再作为有效记忆（以规则配置为准）</li>
+            <li>画像数据落入画像存储；读取走 <code>GetUserProfile</code>，不是普通 search 主路径</li>
+            <li>运营可另走 List/Get/Patch/Delete 接口人工纠错（不经过抽取模型）</li>
+          </ul>`,
+        output: "持久化成功的节点 ID 与最终 content；供响应或异步 event.result 使用。",
+        note: "DeleteMemory 的 host 文档有时单独指向 dashscope 域，与 maas 写入域不同，集成时注意。",
+      },
+      {
+        t: "t9", from: 5, to: 0, kind: "write",
+        fromto: "<b>记忆存储</b> → <b>调用方</b>（经网关返回）",
+        title: "把抽取/落库结果返回给调用方",
+        purpose: "让业务侧知道「记了什么、改了什么、删了什么」，或拿到异步任务句柄。",
+        input: "已落库的变更结果，或异步任务状态。",
+        how: `<ul>
+            <li><b>同步 /add：</b>响应 JSON 含 <code>request_id</code>、<code>memory_nodes[]</code>；
+              每项可有 memory_node_id、content、event、old_content（UPDATE 时）</li>
+            <li><b>异步 /add-async：</b>首次响应含 event_id 与 events[]（status/resource_type/…）；
+              抽取完成后 GetEvent 的 result 才有节点明细</li>
+          </ul>`,
+        output: "调用方收到变更列表或 event_id；后续可 Search / List 验证。",
+        note: "空 memory_nodes 也可能合法（对话无可抽信息）。不要假设「调了 add 就一定多一条记忆」。",
+      },
+    ];
+
+    const readSteps = [
+      {
+        t: "t1", from: 0, to: 1, kind: "read",
+        fromto: "<b>调用方</b> → <b>API 网关</b>",
+        title: "发起检索：POST /memory_nodes/search",
+        purpose: "按当前对话上下文，取回该用户最相关的长期记忆，供下游注入 Prompt。",
+        input: `POST <code>.../memory_nodes/search</code>，Bearer Key。<br/>
+          必填：<code>user_id</code> + <code>messages</code>（当前问题/上下文；CLI 也可用 query 转成单条 user 消息）。<br/>
+          常用可选：
+          <ul>
+            <li><code>top_k</code>：1–100，默认 10</li>
+            <li><code>min_score</code>：0–1，默认约 0.3（仅 Pro 生效）</li>
+            <li><code>memory_types</code>：observation / skill；默认只要 observation</li>
+            <li><code>plan_version</code>：pro|lite，默认 pro</li>
+            <li><code>project_id</code> 或 <code>project_ids</code>、<code>memory_library_id</code></li>
+          </ul>`,
+        how: "调用方在对话编排「进大模型前」发起；messages 应尽量接近用户本轮真实意图，召回才准。",
+        output: "请求进入网关，开始检索流水线。",
+        note: "user_id / library / project 必须与写入时一致，否则会像「空库」。",
+      },
+      {
+        t: "t2", from: 1, to: 1, kind: "inner", self: true,
+        fromto: "<b>API 网关</b>（自调用）",
+        title: "鉴权限流，解析本次检索策略",
+        purpose: "确认可调，并固定本请求走 Pro 还是 Lite 检索路径。",
+        input: "API Key、search 限流配额、请求里的 plan_version 与过滤参数。",
+        how: `<ul>
+            <li>鉴权同写入；search 限流约 300 QPM</li>
+            <li>解析 <code>plan_version</code>：<b>pro</b>（默认）→ 后续开 Rerank，且允许 min_score；
+              <b>lite</b> → 跳过 Rerank，忽略 min_score</li>
+            <li>此旋钮与「写入规则上的 plan_version」相互独立：写入用规则档，检索用请求档</li>
+          </ul>`,
+        output: "检索策略上下文（是否 rerank、是否打分截断）绑定到本次调用。",
+        note: "不要跨 Pro/Lite 比较 score 绝对值；计费与质量档不同。",
+      },
+      {
+        t: "t3", from: 1, to: 2, kind: "read",
+        fromto: "<b>API 网关</b> → <b>查询编码</b>",
+        title: "将 messages 编码为 query 向量",
+        purpose: "把「当前要问什么」变成与记忆库同一空间的向量，才能做语义近邻。",
+        input: "search 请求中的 messages（文本，或项目支持时的多模态内容）。",
+        how: "对 messages 做与入库时同空间的 embedding；多模态项目可纳入 image 描述。目标是语义相近匹配，而非关键词精确命中。",
+        output: "query 向量（内部表示，不回传给调用方）。",
+        note: "query 写得太短/太偏，会导致召回跑偏；应用侧应传「本轮用户问题」或短上下文，而不是整段无关历史。",
+      },
+      {
+        t: "t4", from: 2, to: 3, kind: "read",
+        fromto: "<b>查询编码</b> → <b>向量检索</b>",
+        title: "作用域硬过滤 + ANN 初召回",
+        purpose: "先缩小候选集，再按向量相似度取出 Top 相关记忆。",
+        input: "query 向量 + library/user/project/memory_types + top_k。",
+        how: `<ul>
+            <li><b>硬过滤：</b>同一 memory_library；同一 user_id；可选 project_ids；
+              memory_types 默认 <code>["observation"]</code>，要 skill 必须显式加入</li>
+            <li><b>ANN：</b>在过滤后的索引上近邻检索，得到带 <code>score</code> 的候选</li>
+            <li>按 top_k 截断粗排列表；Lite 路径通常到此后直接进入回填</li>
+          </ul>`,
+        output: "有序候选 node_id 列表 + 初排 score。",
+        note: "过滤条件过严（错 project、错 type）会直接空结果，优先排查作用域而不是调 top_k。",
+      },
+      {
+        t: "t5", from: 3, to: 4, kind: "read",
+        fromto: "<b>向量检索</b> → <b>Rerank</b>",
+        title: "Pro：重排序；Lite：跳过本步",
+        purpose: "用更强的相关性模型校正 ANN 粗排，提高「真正有用」的记忆排在前面。",
+        input: "ANN 候选节点（含 content）+ 当前 query/messages；以及 plan_version。",
+        how: `<ul>
+            <li><b>Pro：</b>重排模型对候选与当前问题两两打相关性，重排顺序；质量更高、更贵</li>
+            <li><b>Lite：</b>不做 Rerank，保留 ANN 顺序，适合高频/成本敏感</li>
+          </ul>`,
+        output: "精排后的候选序列（Pro）或原 ANN 序列（Lite）。",
+        note: "Rerank 解决的是「向量近 ≠ 问题相关」；不能代替写对 user_id/规则。",
+      },
+      {
+        t: "t6", from: 4, to: 4, kind: "inner", self: true,
+        fromto: "<b>Rerank / 检索</b>（自调用）",
+        title: "min_score 相关性闸门（仅 Pro）",
+        purpose: "丢掉低相关噪声，避免弱相关记忆污染 Prompt。",
+        input: "精排后的 score 列表 + 请求 min_score（默认约 0.3）。",
+        how: `Pro：过滤 score &lt; min_score 的节点；业务上常用 0.5–0.7 更干净。
+          Lite：文档明确忽略 min_score，只靠 top_k 控制数量。`,
+        output: "通过阈值的最终候选 ID 列表（可能变空）。",
+        note: "阈值过高会「明明有记忆却召不回」；过低会「什么都塞进上下文」。",
+      },
+      {
+        t: "t7", from: 4, to: 5, kind: "read",
+        fromto: "<b>检索链路</b> → <b>记忆存储</b>",
+        title: "按 ID 回填节点正文与元数据",
+        purpose: "向量层只有 ID/分数不够，要把可注入 Prompt 的 content 取全。",
+        input: "最终候选 memory_node_id 列表。",
+        how: "从存储读取每条 content、memory_type、status、时间戳、meta_data、project_id、可选 multimodal 字段；组装为响应数组，并附带本次生效的 plan_version。",
+        output: "完整的 memory_nodes 对象列表（内存中，待回包）。",
+        note: "画像主路径仍是 GetUserProfile；本步 search 默认不靠画像接口。",
+      },
+      {
+        t: "t8", from: 5, to: 0, kind: "read",
+        fromto: "<b>记忆存储</b> → <b>调用方</b>",
+        title: "返回 memory_nodes[]，由调用方注入 Prompt",
+        purpose: "把检索结果交还业务；百炼不负责帮你拼进大模型上下文。",
+        input: "已组装的节点列表。",
+        how: `HTTP 200 返回 JSON：<code>request_id</code>、<code>plan_version</code>、<code>memory_nodes[]</code>
+          （含 content、score、memory_node_id、type 等）。
+          调用方自行格式化为 System/提示词片段后调用 LLM。`,
+        output: "业务侧可用的记忆命中列表；空数组表示无命中。",
+        note: "空结果不是错误：可能本轮无关、阈值过高、作用域不一致，或写入异步尚未 SUCCEEDED。",
+      },
+    ];
+
+    function render(el, steps) {
+      el.innerHTML = steps.map(stepHTML).join("");
+    }
+    render(document.getElementById("steps-write"), writeSteps);
+    render(document.getElementById("steps-read"), readSteps);
+
+    document.querySelectorAll(".tabs button").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tabs button").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+      });
+    });
+  </script>
+</body>
+</html>

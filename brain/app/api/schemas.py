@@ -6,9 +6,15 @@ from pydantic import BaseModel, Field
 class ClientEvent(BaseModel):
     """前端结构化事件（卡片点击旁路，不经模型猜 action）。"""
 
-    kind: str = Field(..., description="product | pay（商品卡 / 支付卡）")
+    kind: str = Field(
+        ...,
+        description="product | pay | seat | asset | order（商品/支付/工位/设备/退款订单卡）",
+    )
     skuId: str | None = Field(default=None, description="商品卡 skuId")
-    orderId: str | None = Field(default=None, description="支付卡 orderId")
+    orderId: str | None = Field(
+        default=None,
+        description="支付/退款订单号 / 工位 T3-12-08 / 资产 AST-xxx",
+    )
 
 
 class ChatRequest(BaseModel):

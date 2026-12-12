@@ -1,13 +1,19 @@
 """
-对话上下文注入（Agent 层）。
+对话上下文注入（Agent 层）——知识竖线的 Retrieve / 置信度 / 补救落点。
 
-职责：在调用大模型之前，把「知识库命中 + 用户记忆」拼成 System 文本；
-      在回答落库之后，异步把本轮对话写入记忆库（不挡主流程）。
+职责：
+  1) 对话前：把「知识库命中 + 用户记忆」拼成 System 文本
+  2) 对话后：异步把本轮对话写入记忆库（不挡主流程）
 
 行业架构对齐：
   - 知识检索使用 retrieval_query（检索向改写后）
-  - 记忆检索仍用用户侧 cleaned/original（个人事实更贴口语）
-  - 召回置信度门禁：低置信时注入「证据不足」提示，避免逼模型硬编
+  - 记忆检索仍用用户侧 contextualized/cleaned（个人事实更贴口语）
+  - 召回置信度门禁：低置信时可走 Multi-Query/HyDE 补救，再不行注入「证据不足」
+
+Java 对照：
+  build_retrieval_hints ≈ ContextEnricher.enrich(userid, query) → List<String> systemHints
+  双路并行 ThreadPoolExecutor(2) ≈ CompletableFuture.allOf(kbFuture, memFuture)
+  schedule_persist_memory ≈ @Async 写记忆，主线程立刻返回
 """
 
 from __future__ import annotations
@@ -62,6 +68,7 @@ def build_retrieval_hints(
     userid: str,
     message: str,
     retrieval_query: str | None = None,
+    extra_queries: list[str] | None = None,
     skip_kb: bool = False,
 ) -> list[str]:
     """
@@ -69,7 +76,10 @@ def build_retrieval_hints(
 
     message：用户侧文本（记忆检索优先用这个）
     retrieval_query：知识库检索用语；为空则回退 message
+    extra_queries：多跳子查询；与主 query 一并 Retrieve 后去重合并
     skip_kb：闲聊等场景跳过知识库，仍可检索记忆
+
+    ≈ List<String> hints = enricher.build(userid, message, retrievalQuery, extras, skipKb);
     """
     hints: list[str] = []
     q_user = (message or "").strip()
@@ -80,16 +90,71 @@ def build_retrieval_hints(
     from app.core.config import settings
 
     min_score = float(settings.kb_min_score)
+    extras = [x.strip() for x in (extra_queries or []) if (x or "").strip()]
+    logger.info(
+        "[上下文] ▶ 开始检索注入 | userid=%s skip_kb=%s | mem_q=%r | kb_q=%r | extras=%s",
+        userid,
+        skip_kb,
+        q_user[:60],
+        q_kb[:60],
+        len(extras),
+    )
 
     def _kb_branch() -> tuple[str | None, int, bool]:
+        # 返回：(hint文本, 命中条数, 是否高置信)
         if skip_kb:
+            logger.info("[上下文] 知识库跳过（闲聊竖线）")
             return None, 0, True
         try:
             from app.agent.kb_remediate import remediate_retrieve
 
+            logger.info("[上下文] 知识库首轮 Retrieve | q=%r", (q_kb or q_user)[:80])
             kb_hits = bailian_kb.retrieve(q_kb or q_user)
+
+            # 多跳子查询：并行补检索，合并去重（≈ parallelStream / CompletableFuture）
+            if extras:
+                from concurrent.futures import ThreadPoolExecutor, as_completed
+
+                def _one(q: str) -> list[KbHit]:
+                    try:
+                        logger.info("[上下文] 子查询 Retrieve | q=%r", q[:80])
+                        return bailian_kb.retrieve(q)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("[上下文] 子查询 Retrieve 失败: %s", exc)
+                        return []
+
+                with ThreadPoolExecutor(
+                    max_workers=min(4, len(extras)),
+                    thread_name_prefix="kb-subq",
+                ) as pool:
+                    futs = [pool.submit(_one, q) for q in extras]
+                    for fut in as_completed(futs):
+                        kb_hits.extend(fut.result() or [])
+                dedup: list[KbHit] = []
+                seen: set[str] = set()
+                for h in kb_hits:
+                    key = (h.doc_id or "") + "|" + (h.text[:160] if h.text else "")
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    dedup.append(h)
+                kb_hits = dedup
+                logger.info(
+                    "[上下文] 子查询合并后 hits=%s extras=%s",
+                    len(kb_hits),
+                    len(extras),
+                )
+
             ok, reason = _kb_confidence(kb_hits, min_score=min_score)
+            logger.info(
+                "[上下文] 置信度门禁 | ok=%s reason=%s hits=%s min_score=%.2f",
+                ok,
+                reason,
+                len(kb_hits),
+                min_score,
+            )
             if not ok and settings.kb_remediate_enabled:
+                logger.info("[上下文] 低置信 → 启动补救（Multi-Query/HyDE）| mode=%s", settings.kb_remediate_mode)
                 kb_hits, remediate_used = remediate_retrieve(
                     q_kb or q_user,
                     first_hits=kb_hits,
@@ -98,6 +163,13 @@ def build_retrieval_hints(
                 ok, reason = _kb_confidence(kb_hits, min_score=min_score)
                 if remediate_used != "none":
                     reason = f"{reason};remediate={remediate_used}"
+                logger.info(
+                    "[上下文] 补救结束 | used=%s ok=%s reason=%s hits=%s",
+                    remediate_used,
+                    ok,
+                    reason,
+                    len(kb_hits),
+                )
 
             if not kb_hits:
                 if settings.kb_low_confidence_hint:
@@ -112,17 +184,19 @@ def build_retrieval_hints(
                 return merged, len(kb_hits), False
             return body, len(kb_hits), False
         except Exception as exc:  # noqa: BLE001
-            logger.warning("kb inject failed: %s", exc)
+            logger.warning("[上下文] 知识库注入失败: %s", exc)
             return None, 0, False
 
     def _mem_branch() -> tuple[str | None, int]:
         try:
+            logger.info("[上下文] 记忆库 search | userid=%s q=%r", userid, (q_user or q_kb)[:60])
             mem_hits = bailian_memory.search(userid=userid, query=q_user or q_kb)
             return bailian_memory.format_memory_hint(mem_hits), len(mem_hits)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("memory inject failed: %s", exc)
+            logger.warning("[上下文] 记忆注入失败: %s", exc)
             return None, 0
 
+    # 双路并行：≈ CompletableFuture.allOf(kb, mem).join()
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix="bailian-retrieve") as pool:
         fut_kb = pool.submit(_kb_branch)
         fut_mem = pool.submit(_mem_branch)
@@ -138,10 +212,16 @@ def build_retrieval_hints(
             userid,
             (q_kb or "")[:80],
         )
+    else:
+        logger.info("[上下文] 知识库本轮无注入文本 | skip_kb=%s", skip_kb)
+
     if mem_hint:
         hints.append(mem_hint)
         logger.info("[上下文] 记忆命中 %s 条 | userid=%s", mem_n, userid)
+    else:
+        logger.info("[上下文] 记忆本轮无命中 | userid=%s", userid)
 
+    logger.info("[上下文] ◀ 注入完成 | hint段数=%s", len(hints))
     return hints
 
 

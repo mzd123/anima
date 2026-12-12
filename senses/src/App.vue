@@ -342,9 +342,21 @@
             >
               <template v-if="optionKind(item) === 'order'">
                 <span class="choice-id">{{ item.orderId }}</span>
-                <span class="choice-meta">{{ item.summary }}</span>
-                <span class="choice-price"
-                  >¥{{ item.paid }}<em>券 ¥{{ item.coupon }}</em></span
+                <span class="choice-meta">
+                  <strong v-if="item.title">{{ item.title }}</strong>
+                  <template v-else>{{ item.summary }}</template>
+                  <small v-if="item.subtitle">{{ item.subtitle }}</small>
+                </span>
+                <span
+                  v-if="isRefundConfirmCard(item)"
+                  class="choice-tag"
+                  >确认退款</span
+                >
+                <span v-else class="choice-price"
+                  >¥{{ item.paid
+                  }}<em v-if="item.coupon != null && item.coupon !== ''"
+                    >券 ¥{{ item.coupon }}</em
+                  ></span
                 >
               </template>
               <template v-else-if="optionKind(item) === 'product'">
@@ -875,7 +887,14 @@ function optionKindLabel(item) {
   if (k === 'product') return '商品'
   if (k === 'pay') return '支付'
   if (k === 'success') return '成功'
+  if (k === 'order') return '订单'
   return ''
+}
+
+/** 最近一笔待确认退款卡（后端 mode=confirm_latest 推送） */
+function isRefundConfirmCard(item) {
+  const blob = `${item?.title || ''} ${item?.subtitle || ''} ${item?.summary || ''}`
+  return /确认退款/.test(blob)
 }
 
 /** 点击回传：商品卡用 skuId，支付/订单/资产/工位用 orderId */
@@ -906,13 +925,21 @@ async function selectOption(item, messageIndex) {
   if (k === 'success') return
   const value = optionClickValue(item)
   if (!value) return
-  // 商品/支付卡：结构化旁路，服务端不经模型猜 action
+  // 商品/支付/工位/设备卡：结构化旁路，服务端不经模型猜 action
   if (k === 'product') {
     await send(value, { kind: 'product', skuId: item.skuId || value })
     return
   }
   if (k === 'pay') {
     await send(value, { kind: 'pay', orderId: item.orderId || value })
+    return
+  }
+  if (k === 'seat' || k === 'asset') {
+    await send(value, { kind: k, orderId: value })
+    return
+  }
+  if (k === 'order') {
+    await send(value, { kind: 'order', orderId: value })
     return
   }
   input.value = value

@@ -8,12 +8,13 @@
 2. `app/api/deps.py` — Bearer 鉴权
 3. `app/api/chat.py` — HTTP/SSE 入口
 4. `app/agent/service.py` — ReAct `create_agent` 编排（核心）
-5. `app/agent/query_pipeline.py` — 轻清洗 + 检索向 Query 改写
-6. `app/agent/skill_router.py` + `task_planner.py` — 硬路由多标签 + 依赖任务计划
-7. `app/agent/context_inject.py` + `kb_remediate.py` — KB/记忆注入、置信度门禁、低置信补救
-8. `app/agent/callbacks.py` — `[LLM]`/`[工具]` 进出日志
-9. `app/mcp/client.py` + `app/tools/http_tools.py` — 工具实现
-10. `../limbs/.../KnowledgeTools.java` — Java 侧工具
+5. `app/agent/query_pipeline.py` — 轻清洗 + 指代补全 + 检索向改写
+6. `app/agent/skill_router.py` + `task_planner.py` — 规则解析信号 → LLM 判定竖线 + 依赖任务计划
+7. `app/agent/context_inject.py` + `kb_remediate.py` + `kb_decompose.py` — KB/记忆、置信度、补救、子查询
+8. `app/agent/dag_executor.py` + `slot_guard.py` — 混合 DAG 执行/融合 + 抽槽/转人工
+9. `app/agent/callbacks.py` — `[LLM]`/`[工具]` 进出日志
+10. `app/mcp/client.py` + `app/tools/http_tools.py` — 工具实现
+11. `../limbs/.../KnowledgeTools.java` — Java 侧工具
 
 ## 结构
 
@@ -27,9 +28,9 @@ app/
   core/           # 配置（含双 Key）
 ```
 
-正式 FAQ/手册：对话前经查询管线（轻清洗 → 可选检索改写）后对百炼文档知识库 Retrieve，并做召回置信度门禁；用户记忆：百炼记忆库。运营上传走 `nvwa`。
+正式 FAQ/手册：对话前经查询管线（轻清洗 → 指代补全 → 可选检索改写 → 可选子查询）后对百炼文档知识库 Retrieve，并做召回置信度门禁；用户记忆：百炼记忆库。运营上传走 `nvwa`。
 
-编排对齐：轻清洗 → 硬路由(+任务依赖计划) → 分竖线执行（闲聊/知识直连 LLM；工具/混合内再用 ReAct）→ 生成。
+编排对齐：轻清洗/指代 → 硬路由(+任务依赖) → 分竖线（闲聊/知识直连；工具 ReAct；混合 DAG：知识→工具→融合）→ 生成。
 详见 `app/agent/orchestrator.py`。
 
 ## 运行

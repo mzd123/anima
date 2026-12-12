@@ -281,13 +281,14 @@ def consume_refund_options_for_emit(session_id: str) -> list[dict[str, Any]]:
 
 
 def refund_flow_hint(session_id: str) -> str | None:
-    """有进行中的退款状态时，注入给模型，避免空口说「点卡片」却不调 list。"""
+    """有进行中的退款状态时，注入给模型，避免空口说「点卡片」却不调工具。"""
     if not session_id:
         return None
     pending = _PENDING_REFUNDS.get(session_id) or {}
-    if pending.get("options"):
+    mode = pending.get("mode") or ""
+    if pending.get("options") and mode != "confirm_latest":
         return (
-            "系统状态：用户正在从订单列表中选择。"
+            "系统状态：用户正在从订单列表中选择（前端已出订单卡）。"
             "点选/说出订单号 → 调用 refund(action=select, order_id=…)。"
             "取消 → refund(action=cancel)。"
             "禁止未调用工具就声称卡片已更新。"
@@ -295,13 +296,55 @@ def refund_flow_hint(session_id: str) -> str | None:
     order_id = pending.get("order_id") or ""
     if order_id:
         return (
-            f"系统状态：待确认退款订单 {order_id}。"
-            "确认 → 调用 refund(action=confirm)；"
+            f"系统状态：待确认退款订单 {order_id}（前端已出「确认退款」卡）。"
+            "用户点卡/回「是」→ 调用 refund(action=confirm)；"
             "要其他订单 → 调用 refund(action=list)；"
             "取消 → 调用 refund(action=cancel)。"
-            "卡片只在 list 返回 need_select 后由前端渲染；"
-            "未调用 list 前禁止说「点击卡片」。"
+            "引导用户点下方卡片或回复「是」，不要虚构其它按钮。"
         )
+    return None
+
+
+def try_handle_refund_client_event(
+    session_id: str,
+    message: str,
+    client_event: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """订单卡点击旁路：确认最近一笔 / 从列表选单，不经模型猜 action。"""
+    if not isinstance(client_event, dict):
+        return None
+    kind = str(client_event.get("kind") or "").strip().lower()
+    sid = (session_id or "").strip()
+    if not sid or kind != "order":
+        return None
+    pending = _PENDING_REFUNDS.get(sid) or {}
+    if not pending:
+        return None
+    oid = str(client_event.get("orderId") or message or "").strip()
+    if not oid:
+        return None
+
+    if pending.get("mode") == "confirm_latest":
+        if oid != str(pending.get("order_id") or ""):
+            return None
+        answer = confirm_pending_refund(sid) or "没有待确认的退款。"
+        return {
+            "answer": answer,
+            "options": [],
+            "action_line": f"退款卡旁路 confirm order_id={oid}",
+            "status": "confirmed",
+        }
+
+    if pending.get("options"):
+        answer = select_pending_refund(sid, oid)
+        if not answer:
+            return None
+        return {
+            "answer": answer,
+            "options": [],
+            "action_line": f"退款卡旁路 select order_id={oid}",
+            "status": "selected",
+        }
     return None
 
 
@@ -386,6 +429,7 @@ def _parse_order_payload(raw: str) -> dict[str, Any]:
                 "orderId": str(data["orderId"]),
                 "paid": data.get("paid"),
                 "coupon": data.get("coupon"),
+                "summary": data.get("summary"),
             }
     except json.JSONDecodeError:
         pass
@@ -398,6 +442,131 @@ def _parse_order_payload(raw: str) -> dict[str, Any]:
         "orderId": match.group(1),
         "paid": int(paid_m.group(1)) if paid_m else None,
         "coupon": int(coupon_m.group(1)) if coupon_m else None,
+    }
+
+
+def _confirm_latest_result(
+    *,
+    session_id: str,
+    order_id: str,
+    latest: dict[str, Any],
+    latest_raw: str,
+    user_text: str,
+    hint: str,
+) -> dict[str, Any]:
+    """写入 confirm_latest pending + 确认卡，并返回 need_confirm_latest JSON。"""
+    confirm_card = {
+        "kind": "order",
+        "orderId": order_id,
+        "paid": latest.get("paid"),
+        "coupon": latest.get("coupon"),
+        "summary": latest.get("summary") or f"最近订单 {order_id} · 确认退款",
+        "title": f"确认退款 {order_id}",
+        "subtitle": "点击确认退此订单，或回复「是」",
+    }
+    if session_id:
+        _PENDING_REFUNDS[session_id] = {
+            "order_id": order_id,
+            "question": latest_raw,
+            "original_text": user_text,
+            "options": [confirm_card],
+            "emit_options": True,
+            "mode": "confirm_latest",
+        }
+        logger.info("已存待确认退款 | session_id=%s | order_id=%s", session_id, order_id)
+    payload = {
+        "status": "need_confirm_latest",
+        "latest_order": latest or None,
+        "raw": latest_raw if not latest else None,
+        "ui": "order_cards",
+        "options_count": 1 if order_id else 0,
+        "hint": hint,
+    }
+    answer = json.dumps(payload, ensure_ascii=False)
+    return {
+        "parent_reply": answer,
+        "parent_saw_request": False,
+        "child_input": "",
+        "child_returned_to_parent": "",
+        "answer": answer,
+        "order_id": order_id,
+        "latest_returned_to_parent": latest_raw,
+    }
+
+
+def _begin_confirm_latest(session_id: str, user_text: str) -> dict[str, Any]:
+    """查最近一笔并进入待确认（start / confirm 软恢复共用）。"""
+    latest_raw = _call_limbs("getLatestOrder")
+    latest = _parse_order_payload(latest_raw)
+    order_id = str(latest.get("orderId") or "")
+    logger.info(
+        "退款查最近一笔 | session_id=%s | latest=%s | order_id=%s",
+        session_id,
+        latest_raw,
+        order_id or None,
+    )
+    if not order_id:
+        payload = {
+            "status": "empty",
+            "hint": "没有可退的最近订单",
+            "raw": latest_raw,
+        }
+        answer = json.dumps(payload, ensure_ascii=False)
+        return {
+            "parent_reply": answer,
+            "parent_saw_request": False,
+            "child_input": "",
+            "child_returned_to_parent": "",
+            "answer": answer,
+            "order_id": "",
+            "latest_returned_to_parent": latest_raw,
+        }
+    return _confirm_latest_result(
+        session_id=session_id or "",
+        order_id=order_id,
+        latest=latest,
+        latest_raw=latest_raw,
+        user_text=user_text,
+        hint="前端已出确认退款卡；引导用户点卡或回「是」。本轮禁止再调 confirm/start，禁止说「正在提交」。",
+    )
+
+
+def _reemit_confirm_latest(session_id: str, pending: dict[str, Any]) -> dict[str, Any]:
+    """已在 confirm_latest：只重新推卡，不重新查单、不清 pending。"""
+    order_id = str(pending.get("order_id") or "")
+    opts = pending.get("options") if isinstance(pending.get("options"), list) else []
+    card = opts[0] if opts and isinstance(opts[0], dict) else {
+        "kind": "order",
+        "orderId": order_id,
+        "title": f"确认退款 {order_id}",
+        "subtitle": "点击确认退此订单，或回复「是」",
+        "summary": f"最近订单 {order_id} · 确认退款",
+    }
+    pending["options"] = [card]
+    pending["emit_options"] = True
+    pending["mode"] = "confirm_latest"
+    _PENDING_REFUNDS[session_id] = pending
+    payload = {
+        "status": "need_confirm_latest",
+        "latest_order": {
+            "orderId": order_id,
+            "paid": card.get("paid"),
+            "coupon": card.get("coupon"),
+            "summary": card.get("summary"),
+        },
+        "ui": "order_cards",
+        "options_count": 1,
+        "hint": "仍在待确认，前端已再次出卡；停等用户点卡/回「是」，禁止再 start/confirm。",
+    }
+    answer = json.dumps(payload, ensure_ascii=False)
+    return {
+        "parent_reply": answer,
+        "parent_saw_request": False,
+        "child_input": "",
+        "child_returned_to_parent": "",
+        "answer": answer,
+        "order_id": order_id,
+        "latest_returned_to_parent": pending.get("question") or "",
     }
 
 
@@ -531,16 +700,31 @@ def run_refund(
 
     # 确认上一笔待确认订单
     if act == "confirm":
-        if not session_id or not pending.get("order_id") or pending.get("options"):
+        # list 多选模式下 options 存在且 mode!=confirm_latest → 应走 select
+        in_list_pick = bool(pending.get("options")) and pending.get("mode") != "confirm_latest"
+        if in_list_pick:
             return {
-                "parent_reply": "当前没有待确认的退款订单，请先发起退款或从列表选择。",
+                "parent_reply": "当前在订单列表选择中，请 refund(action=select, order_id=…)。",
                 "parent_saw_request": False,
                 "child_input": "",
                 "child_returned_to_parent": "",
-                "answer": "当前没有待确认的退款订单，请先发起退款或从列表选择。",
+                "answer": json.dumps(
+                    {
+                        "status": "need_select",
+                        "hint": "请让用户点订单卡，或 select + order_id；不要空口 confirm。",
+                    },
+                    ensure_ascii=False,
+                ),
                 "order_id": "",
                 "latest_returned_to_parent": "",
             }
+        if not session_id or not pending.get("order_id"):
+            # 无 pending 时软恢复：重新出确认卡，避免模型再 start 造成「提交→重启」循环
+            logger.info(
+                "refund confirm 无 pending → 软恢复 need_confirm_latest | session=%s",
+                session_id,
+            )
+            return _begin_confirm_latest(session_id, user_text)
         answer = confirm_pending_refund(session_id) or "没有待确认的退款。"
         return {
             "parent_reply": answer,
@@ -594,43 +778,22 @@ def run_refund(
             _PENDING_REFUNDS.pop(session_id, None)
         return _execute_refund(selected, user_text)
 
-    # start：已带订单号则直接办；否则查最近一笔（只回数据，反问由模型组织）
+    # start：已带订单号则直接办；否则查最近一笔并出确认卡
     if selected:
         if session_id:
             _PENDING_REFUNDS.pop(session_id, None)
         return _execute_refund(selected, user_text)
 
-    latest_raw = _call_limbs("getLatestOrder")
-    latest = _parse_order_payload(latest_raw)
-    order_id = str(latest.get("orderId") or "")
-    logger.info(
-        "退款查最近一笔 | session_id=%s | latest=%s | order_id=%s",
-        session_id,
-        latest_raw,
-        order_id or None,
-    )
-    if order_id and session_id:
-        _PENDING_REFUNDS[session_id] = {
-            "order_id": order_id,
-            "question": latest_raw,
-            "original_text": user_text,
-        }
-        logger.info("已存待确认退款 | session_id=%s | order_id=%s", session_id, order_id)
-    payload = {
-        "status": "need_confirm_latest",
-        "latest_order": latest or None,
-        "raw": latest_raw if not latest else None,
-    }
-    answer = json.dumps(payload, ensure_ascii=False)
-    return {
-        "parent_reply": answer,
-        "parent_saw_request": False,
-        "child_input": "",
-        "child_returned_to_parent": "",
-        "answer": answer,
-        "order_id": order_id,
-        "latest_returned_to_parent": latest_raw,
-    }
+    # 已在待确认：禁止再 start 清掉状态；重新推卡并让模型停等用户
+    if session_id and pending.get("mode") == "confirm_latest" and pending.get("order_id"):
+        logger.info(
+            "refund start 忽略（已在 confirm_latest）| session=%s | order=%s",
+            session_id,
+            pending.get("order_id"),
+        )
+        return _reemit_confirm_latest(session_id, pending)
+
+    return _begin_confirm_latest(session_id, user_text)
 
 
 def _brief_from_page_reader(messages: list[BaseMessage]) -> str:
@@ -773,13 +936,15 @@ async def refund(
     司机超级版「已经退了/再买一张」→ productPurchase 重查 home，不要调本工具。
 
     action：
-    - start：发起退款；无订单号时返回 need_confirm_latest + latest_order
-    - confirm：用户确认就是上一笔
+    - start：发起退款；无订单号时返回 need_confirm_latest + 确认卡（每轮最多一次）
+    - confirm：仅当用户点了确认卡或明确回「是/确认」；禁止把「我想退款」当成已确认
     - list：用户否定当前笔或要看其他 → need_select + options
     - select / execute：order_id 必填
     - cancel：退出退款
 
-    硬约束：未拿到 need_select 前，禁止说「点击卡片」。
+    硬约束：
+    - need_confirm_latest / need_select 时前端会出卡；拿到后本轮必须停等用户，禁止连续 confirm/start
+    - 未拿到这两种状态前禁止说「点击卡片」；禁止空口说「正在提交/已退款」
     """
     import asyncio
 
