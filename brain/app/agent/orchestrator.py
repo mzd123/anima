@@ -211,21 +211,15 @@ def plan_turn(
 ) -> TurnPlan:
     """
     编排主入口：清洗 → 路由 → 任务计划 → 检索 → 抽槽 → 产出 TurnPlan。
-
-    ≈
-      TurnPlan plan = orchestrator.planTurn(req);
-      // 然后 service 根据 plan.path 选执行器
-    history 参数留给扩展（当前主要用 history_snippets）；userid 用于记忆隔离。
     """
     logger.info(
-        "【架构】S0 用户输入入场 | session=%s | userid=%s | 原话=%r",
+        "[query改写]| session=%s | userid=%s | 原话=%r",
         session_id,
         userid,
         (message or "")[:80],
     )
 
-    # S1 查询管线（架构图最上方：会话补全/轻清洗）
-    logger.info("【架构】S1 会话补全 + 轻清洗 + 检索改写 ▶")
+    # 会话补全 + 轻清洗 + 检索改写
     prepared = prepare_query(message, history_snippets=history_snippets or [])
     route_text = prepared.contextualized or prepared.cleaned or prepared.original or message
     logger.info(

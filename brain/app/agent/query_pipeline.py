@@ -81,7 +81,7 @@ class PreparedQuery:
 
 
 def extract_keep_tokens(text: str) -> list[str]:
-    """抽出必须保留的业务 token；去重保序 ≈ LinkedHashSet。"""
+    ## 定义了一套规则，那些关键词是不能丢弃的，比如订单号这些
     found = _KEEP_TOKEN_RE.findall(text or "")
     out: list[str] = []
     seen: set[str] = set()
@@ -94,16 +94,14 @@ def extract_keep_tokens(text: str) -> list[str]:
 
 
 def light_clean(text: str) -> str:
-    """
-    路由前轻清洗：去情绪套话 / 过量标点 / emoji，保留原意与实体。
-
-    ≈ 一个无状态的 StringUtils 工具方法；不做指代（指代要会话上下文）。
-    """
     q = (text or "").strip()
     if not q:
         return ""
+    # 去除表情符号
     q = _EMOJI_RE.sub("", q)
+    # 去除多个标点符号
     q = _MULTI_PUNCT_RE.sub("。", q)
+    # 去除填充词
     q = _FILLER_RE.sub("", q)
     q = re.sub(r"\s{2,}", " ", q).strip(" ，,。.;；")
     return q.strip() or (text or "").strip()
@@ -130,6 +128,7 @@ def needs_contextualize(text: str, history_snippets: list[str] | None) -> bool:
     # 纯卡片 ID：原样路由，不做「关于上一句」拼接
     if _CARD_CLICK_RE.match(q):
         return False
+    # 有代词信号
     if _DEIXIS_RE.search(q):
         return True
     # 过短续问且没有订单号等硬实体 → 多半缺主语
@@ -137,12 +136,10 @@ def needs_contextualize(text: str, history_snippets: list[str] | None) -> bool:
 
 
 def _last_user_topic(history_snippets: list[str]) -> str:
-    """从历史短句里倒着找最近一句用户话，整句当「主题」（不是抽关键词）。
-
-    历史形如：["用户: 自动续费怎么关闭", "助手: 可在设置里关闭", …]
-    当前用户再说「那这个怎么办」时，这里取到「自动续费怎么关闭」，
-    启发式会拼成：关于「自动续费怎么关闭」：那这个怎么办
-    """
+   ##从历史短句里倒着找最近一句用户话，整句当「主题」（不是抽关键词）。
+   ##历史形如：["用户: 自动续费怎么关闭", "助手: 可在设置里关闭", …]
+   #当前用户再说「那这个怎么办」时，这里取到「自动续费怎么关闭」，
+   #启发式会拼成：关于「自动续费怎么关闭」：那这个怎么办
     for h in reversed(history_snippets or []):
         if h.startswith("用户:"):
             return h.split(":", 1)[-1].strip()
@@ -185,17 +182,19 @@ def _llm_contextualize(
 
     if not settings.query_contextualize_enabled:
         return None
+    # 用规则看下是否需要补全
     if not needs_contextualize(cleaned, history_snippets):
+        logger.info("[query改写]规则发现无需指代补全")
         return None
     key = (settings.llm_api_key or "").strip()
     if not key or key == "sk-xxx" or settings.agent_mock_llm:
-        logger.debug("[查询管线] 指代补全跳过：无可用 LLM Key / mock 模式")
+        logger.debug("[query改写] 指代补全跳过：无可用 LLM Key / mock 模式")
         return None
     try:
         from langchain_core.messages import HumanMessage, SystemMessage
         from langchain_openai import ChatOpenAI
     except Exception as exc:  # noqa: BLE001
-        logger.warning("[查询管线] 指代补全依赖导入失败: %s", exc)
+        logger.warning("[query改写] 指代补全依赖导入失败: %s", exc)
         return None
 
     keep = ", ".join(keep_tokens) if keep_tokens else "（无）"
@@ -226,6 +225,7 @@ def _llm_contextualize(
             raw = re.sub(r"\s*```$", "", raw)
         data = json.loads(raw)
         out = str(data.get("contextualized") or "").strip()
+        logger.info("[query改写] llm补全之后结果为: %s", out)
         if not out:
             return None
         # 兜底：模型偶尔漏 keep token，再拼回去
@@ -234,7 +234,7 @@ def _llm_contextualize(
                 out = f"{out} {tok}".strip()
         return out
     except Exception as exc:  # noqa: BLE001
-        logger.warning("[查询管线] 指代补全 LLM 失败（fail-open）: %s", exc)
+        logger.warning("[query改写] 指代补全 LLM 失败（fail-open）: %s", exc)
         return None
 
 
@@ -334,10 +334,9 @@ def prepare_query(
     """
     original = (message or "").strip()
     notes: list[str] = []
-    logger.info("[查询管线] ▶ 开始 | 原话=%r | 历史短句=%s条", original[:80], len(history_snippets or []))
-
+  
     if not original:
-        logger.info("[查询管线] ◀ 空输入，直接返回")
+        logger.info("[query改写] 空输入，直接返回")
         return PreparedQuery(
             original="",
             cleaned="",
@@ -349,18 +348,20 @@ def prepare_query(
             notes=["empty"],
         )
 
-    # --- 阶段 1：抽 keep token + 轻清洗 ---
+    # keep_tokens 不能丢弃的关键词
     keep_tokens = extract_keep_tokens(original)
+    # 去除表情符号、多个标点符号、填充词
     cleaned = light_clean(original)
     if cleaned != original:
         notes.append("light_clean")
-        logger.info("[查询管线] ①轻清洗 | %r → %r", original[:60], cleaned[:60])
+        logger.info("[query改写] 去除表情符号、多个标点符号、填充词 | %r → %r", original[:60], cleaned[:60])
     else:
-        logger.info("[查询管线] ①轻清洗 | 无需改动")
+        logger.info("[query改写] 去除表情符号、多个标点符号、填充词 | 无需改动")
 
     # --- 阶段 2：指代补全（先 LLM，失败再启发式）---
     contextualized = cleaned or original
     contextualized_applied = False
+    logger.info("[query改写] 开始LLM处理指代补全")
     llm_ctx = _llm_contextualize(
         cleaned or original,
         history_snippets=history_snippets,
@@ -370,18 +371,20 @@ def prepare_query(
         contextualized = llm_ctx.strip()
         contextualized_applied = True
         notes.append("llm_contextualize")
-        logger.info("[查询管线] ②指代补全(LLM) | → %r", contextualized[:80])
+        logger.info("[query改写] ②指代补全(LLM) | → %r", contextualized[:80])
     else:
+        logger.info("[query改写] 开始兜底规则处理指代补全")
         heur_ctx = _heuristic_contextualize(cleaned or original, history_snippets)
         if heur_ctx and heur_ctx != (cleaned or original):
             contextualized = heur_ctx
             contextualized_applied = True
             notes.append("heuristic_contextualize")
-            logger.info("[查询管线] ②指代补全(启发式) | → %r", contextualized[:80])
+            logger.info("[query改写] ②指代补全(启发式) | → %r", contextualized[:80])
         else:
-            logger.info("[查询管线] ②指代补全 | 跳过（无代词/无历史/无需补）")
+            logger.info("[query改写] ②指代补全 | 跳过（无代词/无历史/无需补）")
 
     # --- 阶段 3：检索向改写（作用在补全后的完整问题上）---
+    logger.info("[query改写] 开始检索向改写")
     base_for_retrieval = contextualized
     retrieval = _heuristic_retrieval_rewrite(base_for_retrieval, keep_tokens)
     llm_out = _llm_retrieval_rewrite(
