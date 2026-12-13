@@ -58,7 +58,7 @@ class Settings(BaseSettings):
     bailian_kb_api_key: str = ""  # 知识库专用 sk-；空或 sk-xxx 视为未配置
     # 知识「管理」页的知识库 ID（如 mlgdd5ato1）；不是侧栏「知识检索」的 aid-...
     bailian_kb_index_id: str = ""
-    # 上传文件进数据中心时的类目；brain 对话不用，nvwa 上传用
+    # 上传文件进数据中心时的类目；brain 对话不用，vault 上传用
     bailian_kb_category_id: str = "default"
     kb_top_k: int = 5  # Retrieve 重排后返回条数（会夹到 1~20）
     # 知识召回置信度门禁：有 score 时 top1 低于该值视为低置信（无 score 则放行）

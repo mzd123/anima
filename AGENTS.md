@@ -4,12 +4,13 @@
 
 ## 1. 项目概述
 
-Dawn 是一个智能问答 Agent 单体仓库：
+Dawn 是一个智能问答 Agent 单体仓库（拟人隐喻）：
 
-- **brain**：大脑 — Python 3.11 + FastAPI + LangChain，对外 HTTP / SSE，编排 LLM、工具、百炼知识库/记忆注入
-- **limbs**：手脚 — Spring Boot 3 + Spring AI，以 MCP Server 形式暴露业务工具
-- **senses**：感官 — Vue 3 H5，展示问答对话流
-- **nvwa** / **nvwa-web**：女娲运营台 — Java API + Vue，知识上传与记忆运营（不承载对话）
+- **brain**：大脑 — Python 3.11 + FastAPI + LangChain，对话编排 / LLM / 工具 / 知识注入
+- **limbs**：手脚 — Spring Boot 3 + Spring AI MCP，对外暴露工具；售卖等经 Dubbo 调 **reality**
+- **senses**：感官 — Vue 3 H5，展示问答与感知反馈
+- **reality**：真实世界 — 业务域 Dubbo（`reality-api` + `reality-server`），Nacos 注册
+- **vault** / **vault-web**：知识金库运营台 — 知识上传与记忆运营（不承载对话）
 
 ## 2. 快速命令
 
@@ -17,11 +18,13 @@ Dawn 是一个智能问答 Agent 单体仓库：
 |------|------|
 | `make setup` | 初始化各端依赖 |
 | `make run-mysql` | 启动 MySQL 8.0 并建 dawn 库表 |
+| `make run-nacos` | 启动 Nacos (:8848) |
+| `make run-reality` | 启动 reality Dubbo Provider (:8082 / :20880) |
 | `make run-brain` | 启动大脑 (:8000) |
 | `make run-limbs` | 启动手脚 MCP (:8081) |
 | `make run-senses` | 启动感官前端 (:5173) |
-| `make run-nvwa` | 启动运营 API (:8090) |
-| `make run-nvwa-web` | 启动运营前端 (:5174) |
+| `make run-vault` | 启动运营 API (:8090) |
+| `make run-vault-web` | 启动运营前端 (:5174) |
 | `make lint` | 结构与基础质量检查 |
 | `make test` | 运行可执行的轻量测试 |
 | `make verify` | 冒烟：健康检查链路 |
@@ -29,52 +32,44 @@ Dawn 是一个智能问答 Agent 单体仓库：
 ## 3. 架构边界
 
 ```
-senses → brain → limbs (MCP)
+senses → brain → limbs (MCP) → reality (Dubbo / Nacos)
               ↘ 百炼文档知识库 / 记忆库
-nvwa-web → nvwa → 百炼（运营上传/试检索）
+vault-web → vault → 百炼（运营上传/试检索）
 ```
 
 分层约束：
 
-- `senses` 只调用 `brain` 的 HTTP/SSE，禁止直连 MCP / 大模型 / 百炼
-- `brain` 是唯一对话编排层：LLM、工具、MCP、SSE、知识/记忆注入
-- `limbs` 只提供业务 MCP，不承载对话与正式知识库
-- `nvwa-web` 只调 `nvwa`；密钥与百炼只在服务端
+- `senses` 只调用 `brain` 的 HTTP/SSE
+- `brain` 是唯一对话编排层
+- `limbs` 只提供业务 MCP；真实世界能力经 Dubbo 调 `reality`
+- `reality`：契约在 `reality/reality-api`，实现在 `reality/reality-server`；注册中心 Nacos（不用 ZK）
+- `vault-web` 只调 `vault`
 - 跨工程契约放在 `openspec/specs/`
 
 ## 4. 编码规范
 
-### brain
-- Python 3.11；`app/{api,agent,tools,mcp,core,integrations}`
-- 禁止在 API 层直接拼 Prompt；检索注入在 agent 层
-- 配置走环境变量 / `.env`，禁止硬编码密钥；知识库 Key 与记忆库 Key 分开
+### brain / limbs / senses
+- 同既有约定；limbs Dubbo 消费 `reality-api`，勿引入 ZK
 
-### limbs
-- Spring Boot 3.x + Spring AI MCP；工具幂等、可描述
-- 不引入对话状态机；本地 FAQ 仅演示
+### reality
+- 多模块：`reality-api` + `reality-server`
+- 应用名 `reality`；HTTP 8082 / Dubbo 20880
 
-### senses / nvwa-web
-- Vue 3 + Vite；senses 对话流；nvwa-web 运营台
-
-### nvwa
+### vault
 - Spring Boot 3 Web + JDBC；运营上传/检索/记忆；端口 8090
 
 ## 5. 开发闭环
 
 改 → `make lint` → 启动相关服务 → `make verify` → 提交
 
-新能力先写/更新 `openspec/specs/` 或 `openspec/changes/`，再改代码。
-
 ## 6. 子目录导航
 
 | 路径 | 职责 |
 |------|------|
 | `brain/AGENTS.md` | 大脑细节 |
-| `limbs/AGENTS.md` | 手脚 MCP 细节 |
-| `senses/AGENTS.md` | 感官前端细节 |
-| `nvwa/AGENTS.md` | 运营 API |
-| `nvwa-web/AGENTS.md` | 运营前端 |
-| `docs/harness-engineering.md` | Harness 说明 |
-| `openspec/specs/agent-qa/spec.md` | 智能问答规格 |
-| `openspec/specs/kb-memory/spec.md` | 知识库/记忆；含查询管线与召回置信度 |
-| `openspec/specs/product-purchase/spec.md` | 司机商品售卖规格 |
+| `limbs/AGENTS.md` | 手脚 MCP |
+| `reality/AGENTS.md` | 真实世界 Dubbo |
+| `senses/AGENTS.md` | 感官前端 |
+| `vault/AGENTS.md` | 知识运营 API |
+| `vault-web/AGENTS.md` | 运营前端 |
+| `openspec/specs/product-purchase/spec.md` | 商品售卖规格 |

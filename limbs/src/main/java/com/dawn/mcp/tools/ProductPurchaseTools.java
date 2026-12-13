@@ -9,7 +9,7 @@ import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
 
 /**
- * 司机超级版售卖：预估 → 下单 → 支付，全部走 Dubbo。
+ * 司机超级版售卖：预估 → 下单 → 支付（经 Dubbo 调 reality）。
  */
 @Component
 public class ProductPurchaseTools {
@@ -38,7 +38,7 @@ public class ProductPurchaseTools {
         }
         if (driverNo == null || driverNo <= 0) {
             String result = "{\"ok\":false,\"error\":\"driver_no_required\","
-                    + "\"hint\":\"pass driverNo for DriverVipApi#driverVipHome\"}";
+                    + "\"hint\":\"pass driverNo\"}";
             log.info("[工具] ← out | name=estimateProduct | result={}", result);
             return result;
         }
@@ -49,7 +49,7 @@ public class ProductPurchaseTools {
 
     @Tool(
             name = "createProductOrder",
-            description = "超级版下单（applyOrderByCredit）。需 driverNo + 预估返回的单个 SKU JSON（skuJson）。")
+            description = "超级版下单。需 driverNo + 预估返回的单个 SKU JSON（skuJson）。")
     public String createProductOrder(
             @ToolParam(description = "司机编号") Long driverNo,
             @ToolParam(description = "预估 skus[] 中选中的那一项 JSON 字符串", required = false) String skuJson,
@@ -80,9 +80,9 @@ public class ProductPurchaseTools {
 
     @Tool(
             name = "confirmProductPay",
-            description = "超级版支付（DriverVipApi#buy）。orderId 为下单返回的 orderId/goodsOrderNo。")
+            description = "超级版支付。orderId 为下单返回的 orderId。")
     public String confirmProductPay(
-            @ToolParam(description = "订单号（applyOrderByCredit 返回的 orderNo）") String orderId) {
+            @ToolParam(description = "订单号（createProductOrder 返回的 orderId）") String orderId) {
         log.info("[工具] → in | name=confirmProductPay | orderId={}", orderId);
         if (!dubboProperties.isEnabled()) {
             String result = "{\"ok\":false,\"error\":\"dubbo_disabled\"}";

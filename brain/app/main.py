@@ -44,6 +44,9 @@ def on_startup():
 
     from app.db import users as user_db
 
+    # uvicorn 可能在 import 之后重置 logging；启动时再挂一次控制台+文件
+    setup_logging()
+
     try:
         user_db.ensure_seed_admin()
     except Exception as exc:  # noqa: BLE001

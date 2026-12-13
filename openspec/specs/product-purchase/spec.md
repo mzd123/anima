@@ -4,7 +4,7 @@
 
 司机购买**超级版**增值商品的多步对话技能：查生效中卡 →（无卡）预估列表 → 确认下单 → 确认支付 → 成功卡片。
 
-编排在 `brain`（文档型 `product_purchase` + 状态机 `productPurchase`）；原子能力由 `limbs` MCP 经 Dubbo 调用 `DriverVipApi`。`senses` 只渲染 SSE `options` 卡片。
+编排在 `brain`（文档型 `product_purchase` + 状态机 `productPurchase`）；原子能力由 `limbs` MCP 经 Dubbo（Nacos）调用 `reality` 的 `SuperVipService`。`senses` 只渲染 SSE `options` 卡片。
 
 ## Requirements
 
@@ -24,7 +24,7 @@
 
 ### Requirement: Home gate before sell
 
-预估 MCP SHALL 调用 `DriverVipApi#driverVipHome`，入参含 `driverNo`。
+预估 MCP SHALL 调用 `reality.SuperVipService#estimate`，入参含 `driverNo`。
 
 - 响应 SHALL 包含 `hasActiveVip`；若有生效卡 SHALL 带 `activeVip`（cardType/到期/承诺增收等）
 - WHEN `hasActiveVip=true`
@@ -60,10 +60,10 @@
 - WHEN 用户说「30天卡」或目录外名称
 - THEN `sku_not_matched`，提示可售天数并请点卡片或按「3/7/15天卡」描述
 
-### Requirement: Order then pay via Dubbo
+### Requirement: Order then pay via reality Dubbo
 
-- 用户点选/说出 SKU → `createProductOrder(driverNo, skuJson)` → `DriverVipApi#applyOrderByCredit` → 推送「确认支付」卡片（`kind=pay`）
-- 用户确认支付 → `confirmProductPay(orderId)` → `DriverVipApi#buy` → 成功则推送「购买成功」卡片（`kind=success`）；未成功不得展示成功卡
+- 用户点选/说出 SKU → `createProductOrder(driverNo, skuJson)` → `SuperVipService#createOrder` → 推送「确认支付」卡片（`kind=pay`）
+- 用户确认支付 → `confirmProductPay(orderId)` → `SuperVipService#confirmPay` → 成功则推送「购买成功」卡片（`kind=success`）；未成功不得展示成功卡
 - `skuJson` SHALL 使用本轮预估返回的 SKU 对象（含 `applyOrderToken` / `spuNo` / `cardType` 等）
 - 下单 RPC 失败时 limbs SHALL 返回结构化 `error`（如 `pending_unpaid_order` / `sku_unavailable`）与 `message`/`hint`；brain SHALL 按内容引导，并停留在可选品阶段
 

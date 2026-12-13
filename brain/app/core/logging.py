@@ -29,11 +29,13 @@ def setup_logging(level: str = "INFO") -> None:
     root = logging.getLogger()
     root.setLevel(level)
 
-    # 避免重复挂载同名 handler（uvicorn reload 会多次 import）
+    # 避免重复挂载同名 handler（uvicorn reload / 启动钩子会多次调用）
     existing = {getattr(h, "dawn_handler_id", None) for h in root.handlers}
 
     if "console" not in existing:
-        console = logging.StreamHandler(sys.stdout)
+        # stderr：Windows + Cursor 终端对子进程 stdout 捕获不稳定
+        console = logging.StreamHandler(sys.stderr)
+        console.setLevel(level)
         console.setFormatter(fmt)
         console.addFilter(trace_filter)
         console.dawn_handler_id = "console"  # type: ignore[attr-defined]
@@ -46,6 +48,7 @@ def setup_logging(level: str = "INFO") -> None:
             backupCount=5,
             encoding="utf-8",
         )
+        file_handler.setLevel(level)
         file_handler.setFormatter(fmt)
         file_handler.addFilter(trace_filter)
         file_handler.dawn_handler_id = "file"  # type: ignore[attr-defined]

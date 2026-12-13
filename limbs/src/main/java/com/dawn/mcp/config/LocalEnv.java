@@ -8,17 +8,13 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 加载本机 {@code limbs/.env}（与 brain/nvwa 同模式，不进 git）。
- * <p>
- * 已存在的环境变量优先；其余写入 system property。已知键会映射到
- * {@code limbs.dubbo.*}，供 {@code @ConfigurationProperties} 绑定；未出现的键不写，不管。
+ * 加载本机 {@code limbs/.env}；映射 Dubbo/Nacos 键到 {@code limbs.dubbo.*}。
  */
 public final class LocalEnv {
 
-    /** .env 键 → Spring 配置键（只映射列出的；没有就不设） */
     private static final Map<String, String> TO_SPRING = Map.of(
             "LIMBS_DUBBO_ENABLED", "limbs.dubbo.enabled",
-            "LIMBS_DUBBO_ZK", "limbs.dubbo.zk-address",
+            "LIMBS_DUBBO_NACOS", "limbs.dubbo.nacos-address",
             "LIMBS_DUBBO_TIMEOUT_MS", "limbs.dubbo.timeout-ms",
             "LIMBS_DUBBO_VERSION", "limbs.dubbo.version",
             "LIMBS_DUBBO_GROUP", "limbs.dubbo.group"

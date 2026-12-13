@@ -32,4 +32,4 @@ management:
 logging:
   config: classpath:logback-spring.xml
 
-# limbs.dubbo.* 只从本机 .env / 环境变量注入（见 LocalEnv）；未配置则不启用
+# limbs.dubbo.* 从本机 .env 注入（Nacos）；默认启用并消费 reality

@@ -4,15 +4,15 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
- * Dubbo 未启用时的占位：超级版必须连真接口，不再提供夹具目录。
+ * Dubbo 关闭时的占位（默认应连 reality；仅本地排障用）。
  */
 @Component
-@ConditionalOnProperty(prefix = "limbs.dubbo", name = "enabled", havingValue = "false", matchIfMissing = true)
+@ConditionalOnProperty(prefix = "limbs.dubbo", name = "enabled", havingValue = "false")
 public class MockSuperVipClient implements SuperVipClient {
 
     private static final String DISABLED =
             "{\"ok\":false,\"error\":\"dubbo_disabled\","
-                    + "\"hint\":\"set LIMBS_DUBBO_ENABLED=true in limbs/.env\"}";
+                    + "\"hint\":\"set LIMBS_DUBBO_ENABLED=true and start reality + nacos\"}";
 
     @Override
     public String estimate(long driverNo) {

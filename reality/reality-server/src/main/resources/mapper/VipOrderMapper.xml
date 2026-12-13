@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.dawn.reality.mapper.VipOrderMapper">
+
+  <insert id="insertCreated">
+    INSERT INTO vip_order (
+      order_id, driver_no, sku_id, spu_no, apply_order_token,
+      name, card_type, price, status
+    ) VALUES (
+      #{orderId}, #{driverNo}, #{skuId}, #{spuNo}, #{applyOrderToken},
+      #{name}, #{cardType}, #{price}, 'created'
+    )
+  </insert>
+
+  <select id="findById" resultType="com.dawn.reality.repo.model.VipOrderRow">
+    SELECT order_id, driver_no, sku_id, spu_no, name, card_type, price, status, card_no
+      FROM vip_order
+     WHERE order_id = #{orderId}
+  </select>
+
+  <update id="markPaid">
+    UPDATE vip_order
+       SET status = 'paid', card_no = #{cardNo}, paid_at = NOW()
+     WHERE order_id = #{orderId} AND status = 'created'
+  </update>
+</mapper>

@@ -2,7 +2,7 @@
 百炼「原生记忆库」客户端（HTTP）：search / add / delete。
 
 Java 对照：
-  ≈ com.dawn.nvwa.bailian.BailianMemoryClient
+  ≈ com.dawn.vault.bailian.BailianMemoryClient
   ≈ 无状态 @Component + RestClient
 
 和「文档知识库」怎么区分（一定要分清）：

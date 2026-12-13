@@ -2,7 +2,7 @@
 
 ## Purpose
 
-为 Dawn 对话提供双路上下文：百炼**文档知识库**检索 FAQ/手册；百炼**原生记忆库**召回用户事实。运营走 `nvwa` / `nvwa-web`，浏览器与 `senses` 不直连百炼。
+为 Dawn 对话提供双路上下文：百炼**文档知识库**检索 FAQ/手册；百炼**原生记忆库**召回用户事实。运营走 `vault` / `vault-web`，浏览器与 `senses` 不直连百炼。
 
 ## Requirements
 
@@ -123,7 +123,7 @@ Retrieve 之后 `brain` SHALL 做结果驱动的召回置信度判断（非检�
 
 ### Requirement: Memory write
 
-`brain` SHALL 在回合结束后，将本轮 user/assistant 消息写入记忆库（add）；显式「记住…」类指令同样走 add。`nvwa` MAY 代运营补录。
+`brain` SHALL 在回合结束后，将本轮 user/assistant 消息写入记忆库（add）；显式「记住…」类指令同样走 add。`vault` MAY 代运营补录。
 
 #### Scenario: Turn sedimentation
 
@@ -132,12 +132,12 @@ Retrieve 之后 `brain` SHALL 做结果驱动的召回置信度判断（非检�
 
 ### Requirement: Ops boundary
 
-知识上传、知识试检索、记忆列表/删除/试检索 SHALL 由 `nvwa`（Java）对外提供 HTTP；`nvwa-web` 只调 `nvwa`。切块与向量化由百炼知识库完成。
+知识上传、知识试检索、记忆列表/删除/试检索 SHALL 由 `vault`（Java）对外提供 HTTP；`vault-web` 只调 `vault`。切块与向量化由百炼知识库完成。
 
 #### Scenario: Upload flow
 
 - WHEN 运营上传文件
-- THEN nvwa 写 `kb_document_meta` → 租约上传 → addFile → 提交知识库导入任务 → 更新 meta 状态
+- THEN vault 写 `kb_document_meta` → 租约上传 → addFile → 提交知识库导入任务 → 更新 meta 状态
 
 ### Requirement: Limbs FAQ demo
 

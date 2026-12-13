@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.dawn.reality.mapper.VipDriverActiveMapper">
+
+  <select id="findActive" resultType="com.dawn.reality.repo.model.VipActiveRow">
+    SELECT card_type, card_no, expire_time, min_add_income, max_add_income, total_income
+      FROM vip_driver_active
+     WHERE driver_no = #{driverNo} AND expire_time > NOW()
+  </select>
+
+  <insert id="upsert">
+    INSERT INTO vip_driver_active (
+      driver_no, card_type, card_no, order_id, expire_time, min_add_income
+    ) VALUES (
+      #{driverNo}, #{cardType}, #{cardNo}, #{orderId}, #{expireTime}, #{minAddIncome}
+    )
+    ON DUPLICATE KEY UPDATE
+      card_type = VALUES(card_type),
+      card_no = VALUES(card_no),
+      order_id = VALUES(order_id),
+      expire_time = VALUES(expire_time),
+      min_add_income = VALUES(min_add_income)
+  </insert>
+</mapper>

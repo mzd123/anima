@@ -34,8 +34,8 @@ else
   echo "  npm not found — skip"
 fi
 
-echo "[setup] nvwa (java)..."
-cd "$ROOT/nvwa"
+echo "[setup] vault (java)..."
+cd "$ROOT/vault"
 cp -n .env.example .env 2>/dev/null || true
 if command -v mvn >/dev/null 2>&1; then
   mvn -q -DskipTests dependency:resolve || true
@@ -43,8 +43,8 @@ else
   echo "  mvn not found — skip resolve"
 fi
 
-echo "[setup] nvwa-web (vue)..."
-cd "$ROOT/nvwa-web"
+echo "[setup] vault-web (vue)..."
+cd "$ROOT/vault-web"
 if command -v npm >/dev/null 2>&1; then
   npm install --silent
 else

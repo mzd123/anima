@@ -1,0 +1,11 @@
+ALTER USER 'root'@'localhost' IDENTIFIED BY 'root';
+CREATE DATABASE IF NOT EXISTS dawn
+  DEFAULT CHARACTER SET utf8mb4
+  DEFAULT COLLATE utf8mb4_general_ci;
+CREATE USER IF NOT EXISTS 'dawn'@'%' IDENTIFIED BY 'dawn123';
+CREATE USER IF NOT EXISTS 'dawn'@'localhost' IDENTIFIED BY 'dawn123';
+ALTER USER 'dawn'@'%' IDENTIFIED BY 'dawn123';
+ALTER USER 'dawn'@'localhost' IDENTIFIED BY 'dawn123';
+GRANT ALL PRIVILEGES ON dawn.* TO 'dawn'@'%';
+GRANT ALL PRIVILEGES ON dawn.* TO 'dawn'@'localhost';
+FLUSH PRIVILEGES;
