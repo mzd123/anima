@@ -322,11 +322,14 @@ def prepare_query(
     message: str,
     *,
     history_snippets: list[str] | None = None,
+    lightweight: bool = False,
 ) -> PreparedQuery:
     """
     主入口：原始用户话 → cleaned → contextualized → retrieval_query。
 
     ≈ public PreparedQuery prepare(String message, List<String> historySnippets)
+    lightweight=True：只做 keep_tokens + 轻清洗，跳过 LLM 指代/检索改写（S2b 锁定续聊）。
+
     调用方约定：
       - 对话 HumanMessage 用 original
       - 技能路由 / 记忆 search 用 contextualized
@@ -357,6 +360,22 @@ def prepare_query(
         logger.info("[query改写] 去除表情符号、多个标点符号、填充词 | %r → %r", original[:60], cleaned[:60])
     else:
         logger.info("[query改写] 去除表情符号、多个标点符号、填充词 | 无需改动")
+
+    if lightweight:
+        notes.append("lightweight")
+        base = cleaned or original
+        retrieval = _heuristic_retrieval_rewrite(base, keep_tokens)
+        logger.info("[查询管线] 轻量模式（跳过指代/检索 LLM）| retrieval=%r", retrieval[:80])
+        return PreparedQuery(
+            original=original,
+            cleaned=cleaned or original,
+            contextualized=base,
+            retrieval_query=retrieval or base,
+            keep_tokens=keep_tokens,
+            rewritten=False,
+            contextualized_applied=False,
+            notes=notes,
+        )
 
     # --- 阶段 2：指代补全（先 LLM，失败再启发式）---
     contextualized = cleaned or original

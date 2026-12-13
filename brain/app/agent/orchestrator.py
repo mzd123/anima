@@ -24,7 +24,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from app.agent import arch_trace
 from app.agent.context_inject import build_retrieval_hints
 from app.agent.kb_decompose import decompose_retrieval_queries
-from app.agent.query_pipeline import PreparedQuery, prepare_query
+from app.agent.query_pipeline import PreparedQuery, light_clean, prepare_query
 from app.agent.skill_router import (
     LABEL_CHITCHAT,
     LABEL_KNOWLEDGE,
@@ -108,6 +108,68 @@ _ASSET_PICK_RE = re.compile(r"^AST-[A-Z0-9]+$", re.I)
 def _looks_like_workplace_pick(text: str) -> bool:
     t = (text or "").strip()
     return bool(_SEAT_PICK_RE.match(t) or _ASSET_PICK_RE.match(t))
+
+
+# 进行中流程里「像在填槽」的短回复：才允许跳过意图 LLM 直接锁 pending
+_PENDING_SLOT_RE = re.compile(
+    r"^(是|好|好的|确认|确定|同意|嗯+|行|可以|继续|就这个|这个吧|先这样|ok|yes)$",
+    re.I,
+)
+_ORDER_OR_TOKEN_RE = re.compile(r"^[A-Za-z0-9\-_]{6,40}$")
+_DAYS_PICK_RE = re.compile(r"^\d{1,3}\s*天$")
+_INDEX_PICK_RE = re.compile(r"^\d{1,2}$")
+
+
+def _is_pending_slot_reply(user_text: str) -> bool:
+    """
+    是否更像在回答当前流程的追问（确认 / 点选 / 订单号 / 天数），
+    而不是另起一个新意图。只有这类才走「跳过意图 LLM」的快路径。
+    """
+    t = (user_text or "").strip()
+    if not t:
+        return False
+    if _looks_like_workplace_pick(t):
+        return True
+    if _PENDING_SLOT_RE.fullmatch(t):
+        return True
+    if _DAYS_PICK_RE.fullmatch(t) or _INDEX_PICK_RE.fullmatch(t):
+        return True
+    if _ORDER_OR_TOKEN_RE.fullmatch(t):
+        return True
+    return False
+
+
+def _route_aligned_with_pending(route: RoutePlan, pending: str) -> bool:
+    """新路由是否仍落在当前 pending 技能上（含 mixed 带该工具标签）。"""
+    if not pending:
+        return False
+    labels = set(route.labels or [])
+    labels.add(route.primary or "")
+    return pending in labels
+
+
+def _apply_pending_override(route: RoutePlan, pending: str) -> RoutePlan:
+    """旧 S2b：pending 并入 labels，必要时抬成 mixed。"""
+    route.labels = sorted(set(route.labels) | {pending, LABEL_MIXED})
+    route.primary = LABEL_MIXED if LABEL_KNOWLEDGE in route.labels else pending
+    route.reason = f"{route.reason};pending={pending}"
+    return route
+
+
+def _clear_session_pendings(session_id: str) -> None:
+    """清掉本会话退款/报修/买卡未完成状态，允许意图转移。"""
+    if not session_id:
+        return
+    try:
+        from app.agent.product_skill import clear_pending_product
+        from app.agent.skills import clear_pending_refund
+        from app.agent.workplace_skill import clear_pending_workplace
+
+        clear_pending_refund(session_id)
+        clear_pending_workplace(session_id)
+        clear_pending_product(session_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("【架构】S2b 清理 pending 失败（忽略）: %s", exc)
 
 
 def _pending_override(session_id: str, user_text: str = "") -> str | None:
@@ -219,50 +281,26 @@ def plan_turn(
         (message or "")[:80],
     )
 
-    # 会话补全 + 轻清洗 + 检索改写
-    prepared = prepare_query(message, history_snippets=history_snippets or [])
-    route_text = prepared.contextualized or prepared.cleaned or prepared.original or message
-    logger.info(
-        "[query改写] 管线完成 | cleaned=%s | 指代补全=%s | contextualized=%s | retrieval=%s | notes=%s",
-        (prepared.cleaned or "")[:60],
-        prepared.contextualized_applied,
-        (route_text or "")[:60],
-        (prepared.retrieval_query or "")[:60],
-        prepared.notes,
-    )
-
-    # S2 硬路由（架构图菱形：技能/意图路由，可多标签）
-    logger.info("【架构】S2 技能/意图硬路由 ▶")
-    if settings.skill_router_enabled:
-        route = route_skills(route_text)
-        route = build_task_plan(route_text, route)
-        logger.info(
-            "【架构】S2 路由完成（规则解析→模型判定） | decided_by=%s | primary=%s | labels=%s | conf=%s | reason=%s | tasks=%s",
-            getattr(route, "decided_by", "?"),
-            route.primary,
-            route.labels,
-            round(route.confidence, 2),
-            route.reason,
-            [t.get("id") for t in (route.tasks or [])],
-        )
-    else:
-        route = RoutePlan(
-            labels=[LABEL_KNOWLEDGE],
-            primary=LABEL_KNOWLEDGE,
-            confidence=0.5,
-            reason="router_disabled",
-        )
-        logger.info("【架构】S2 硬路由关闭 → 默认 knowledge")
-
-    # S2b 进行中状态机可覆盖路由（≈ 工作流锁）
+    # S2b 提前：轻清洗后先看进行中状态机
     # 用 cleaned 原话（非指代补全）识别卡点选，避免「关于「其他」：T3-12-08」干扰
-    pending = _pending_override(
-        session_id, user_text=prepared.cleaned or prepared.original or message
-    )
-    if pending:
-        route.labels = sorted(set(route.labels) | {pending, LABEL_MIXED})
-        route.primary = LABEL_MIXED if LABEL_KNOWLEDGE in route.labels else pending
-        route.reason = f"{route.reason};pending={pending}"
+    early_clean = light_clean((message or "").strip()) or (message or "").strip()
+    pending = _pending_override(session_id, user_text=early_clean)
+
+    if pending and _is_pending_slot_reply(early_clean):
+        # 短确认/点选：跳过改写与意图 LLM，直接锁当前流程
+        prepared = prepare_query(
+            message,
+            history_snippets=history_snippets or [],
+            lightweight=True,
+        )
+        route_text = prepared.cleaned or prepared.original or message
+        route = RoutePlan(
+            labels=[pending],
+            primary=pending,
+            confidence=1.0,
+            reason=f"pending={pending}",
+            decided_by="pending",
+        )
         route = build_task_plan(route_text, route)
         logger.info(
             "【架构】S2b 状态机接管覆盖路由 | pending=%s | primary=%s | labels=%s",
@@ -271,7 +309,63 @@ def plan_turn(
             route.labels,
         )
     else:
-        logger.info("【架构】S2b 无进行中状态机，保持路由结果")
+        # 会话补全 + 轻清洗 + 检索改写
+        prepared = prepare_query(message, history_snippets=history_snippets or [])
+        route_text = prepared.contextualized or prepared.cleaned or prepared.original or message
+        logger.info(
+            "[query改写] 管线完成 | cleaned=%s | 指代补全=%s | contextualized=%s | retrieval=%s | notes=%s",
+            (prepared.cleaned or "")[:60],
+            prepared.contextualized_applied,
+            (route_text or "")[:60],
+            (prepared.retrieval_query or "")[:60],
+            prepared.notes,
+        )
+
+        # S2 硬路由（架构图菱形：技能/意图路由，可多标签）
+        if settings.skill_router_enabled:
+            logger.info("[开始获取标签列表] ▶ 输入=%r", (route_text or "")[:80])
+            route = route_skills(route_text)
+            route = build_task_plan(route_text, route)
+            logger.info(
+                "路由完成（规则解析→模型判定） | decided_by=%s | primary=%s | labels=%s | conf=%s | reason=%s | tasks=%s",
+                getattr(route, "decided_by", "?"),
+                route.primary,
+                route.labels,
+                round(route.confidence, 2),
+                route.reason,
+                [t.get("id") for t in (route.tasks or [])],
+            )
+        else:
+            route = RoutePlan(
+                labels=[LABEL_KNOWLEDGE],
+                primary=LABEL_KNOWLEDGE,
+                confidence=0.5,
+                reason="router_disabled",
+            )
+            logger.info("硬路由关闭 → 默认 knowledge")
+
+        # S2b：有 pending 时用真实路由裁决是否仍属当前技能；否则清 pending 允许转移
+        if pending:
+            if _route_aligned_with_pending(route, pending):
+                route = _apply_pending_override(route, pending)
+                route = build_task_plan(route_text, route)
+                logger.info(
+                    "【架构】S2b 状态机接管覆盖路由 | pending=%s | primary=%s | labels=%s",
+                    pending,
+                    route.primary,
+                    route.labels,
+                )
+            else:
+                logger.info(
+                    "【架构】S2b 意图已离开当前业务，清理 pending | was=%s | primary=%s | labels=%s",
+                    pending,
+                    route.primary,
+                    route.labels,
+                )
+                _clear_session_pendings(session_id)
+                pending = None
+        else:
+            logger.info("【架构】S2b 无进行中状态机，保持路由结果")
 
     # S3 定竖线（四选一）——最关键，一眼看出闲聊/知识/工具/混合
     path = resolve_path(route, pending_label=pending)

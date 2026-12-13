@@ -249,7 +249,7 @@ def _llm_decide(text: str, signals: RuleSignals) -> RoutePlan | None:
         return None
     key = (settings.llm_api_key or "").strip()
     if not key or key == "sk-xxx" or settings.agent_mock_llm:
-        logger.info("[硬路由] 模型判定跳过：无可用 LLM Key / mock 模式")
+        logger.info("[获取标签] 模型判定跳过：无可用 LLM Key / mock 模式")
         return None
 
     try:
@@ -285,7 +285,7 @@ def _llm_decide(text: str, signals: RuleSignals) -> RoutePlan | None:
             f"规则提示：{signals.hints}"
         )
         logger.info(
-            "[硬路由] ▶ 模型判定 | 参考规则信号=%s | text=%r",
+            "[获取标签] ▶ 模型判定 | 参考规则信号=%s | text=%r",
             signals.signals,
             (text or "")[:80],
         )
@@ -311,7 +311,7 @@ def _llm_decide(text: str, signals: RuleSignals) -> RoutePlan | None:
         )
         return plan
     except Exception as exc:  # noqa: BLE001
-        logger.warning("[硬路由] 模型判定失败（将回退规则）: %s", exc)
+        logger.warning("[获取标签] 模型判定失败（将回退规则）: %s", exc)
         return None
 
 
@@ -324,12 +324,12 @@ def route_skills(text: str) -> RoutePlan:
       return llmClassifier.decide(text, signals)
              .orElseGet(() -> ruleEngine.toPlan(signals));
     """
-    logger.info("[硬路由] ▶ 开始 | text=%r", (text or "")[:80])
+    logger.info("[获取标签] ▶ 开始 | text=%r", (text or "")[:80])
 
     # —— 第一层：规则解析（只抽信号）——
     signals = _rule_parse(text)
     logger.info(
-        "[硬路由] ①规则解析 | hits=%s signals=%s hints=%s",
+        "[获取标签] ①规则解析 | hits=%s signals=%s hints=%s",
         signals.hit_labels,
         signals.signals,
         signals.hints,
@@ -339,7 +339,7 @@ def route_skills(text: str) -> RoutePlan:
     decided = _llm_decide(text, signals)
     if decided:
         logger.info(
-            "[硬路由] ◀ 模型判定 | decided_by=llm primary=%s labels=%s reason=%s",
+            "[获取标签] ◀ 模型判定 | decided_by=llm primary=%s labels=%s reason=%s",
             decided.primary,
             decided.labels,
             decided.reason,
@@ -349,7 +349,7 @@ def route_skills(text: str) -> RoutePlan:
     # —— 兜底：规则结果 ——
     plan = _plan_from_rules(signals)
     logger.info(
-        "[硬路由] ◀ 规则兜底 | decided_by=%s primary=%s labels=%s reason=%s",
+        "[获取标签] ◀ 规则兜底 | decided_by=%s primary=%s labels=%s reason=%s",
         plan.decided_by,
         plan.primary,
         plan.labels,
