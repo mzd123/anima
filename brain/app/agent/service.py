@@ -46,6 +46,7 @@ logger = logging.getLogger("brain.agent")
 SYSTEM_PROMPT = """你是 Dawn 大脑（brain）助手。默认简洁中文。
 工具缺参先澄清；禁止编造工具未返回的事实。
 一次只推进一个状态机技能（退款/报修/买卡）。
+对用户可见回复使用 Markdown（标题、列表、加粗、代码块等），便于前端排版；短答复可不用。
 """
 
 # 模型↔工具最多来回多少步，防止死循环（LangGraph recursion_limit）
@@ -511,9 +512,12 @@ class DawnAgent:
         # 按竖线执行（对标架构图四条 lane）
         from app.agent import arch_trace
 
-        arch_trace.exec_banner(
-            turn.path,
-            detail=f"use_react={use_react} use_dag={turn.use_dag} tools={sorted(turn.allowed_tool_names)}",
+        logger.info(
+            "【架构】EXEC ▶ 进入【%s】竖线执行 | use_react=%s | use_dag=%s | tools=%s",
+            arch_trace.path_cn(turn.path),
+            use_react,
+            turn.use_dag,
+            sorted(turn.allowed_tool_names),
         )
         if turn.use_dag and use_react:
             import asyncio as _asyncio
@@ -536,7 +540,7 @@ class DawnAgent:
                 result = _asyncio.run(_ainv())
                 return _last_ai_text(result.get("messages") or [])
 
-            arch_trace.step("EXEC", "混合竖线 → DAG 执行器（知识→工具→融合）")
+            logger.info("【架构】EXEC 混合竖线 → DAG 执行器（知识→工具→融合）")
             dag = execute_mixed_sync(
                 llm=self.llm,
                 message=message,
@@ -548,11 +552,10 @@ class DawnAgent:
             )
             if dag.answer:
                 answer = dag.answer
-                arch_trace.step(
-                    "EXEC",
-                    "DAG 完成",
-                    fused=dag.fused,
-                    answer_len=len(answer),
+                logger.info(
+                    "【架构】EXEC DAG 完成 | fused=%s | answer_len=%s",
+                    dag.fused,
+                    len(answer),
                 )
                 prompt_tokens = estimate_messages_tokens(
                     [HumanMessage(content=message)]
@@ -560,7 +563,7 @@ class DawnAgent:
                 completion_tokens = estimate_tokens(answer)
                 total_tokens = prompt_tokens + completion_tokens
             else:
-                arch_trace.step("EXEC", "DAG 无产物 → 回退单次 ReAct")
+                logger.info("【架构】EXEC DAG 无产物 → 回退单次 ReAct")
                 graph = self.build_path_graph(
                     tools=path_tools, system_prompt=turn.system_prompt
                 )
@@ -574,10 +577,9 @@ class DawnAgent:
                 completion_tokens = estimate_tokens(answer)
                 total_tokens = prompt_tokens + completion_tokens
         elif use_react:
-            arch_trace.step(
-                "EXEC",
-                "工具竖线 → ReAct",
-                tools=[getattr(t, "name", "?") for t in path_tools],
+            logger.info(
+                "【架构】EXEC 工具竖线 → ReAct | tools=%s",
+                [getattr(t, "name", "?") for t in path_tools],
             )
             graph = self.build_path_graph(
                 tools=path_tools, system_prompt=turn.system_prompt
@@ -599,9 +601,9 @@ class DawnAgent:
                 completion_tokens = estimate_tokens(answer)
                 total_tokens = prompt_tokens + completion_tokens
         else:
-            arch_trace.step(
-                "EXEC",
-                f"【{arch_trace.path_cn(turn.path)}】竖线 → 直连 LLM（无 ReAct）",
+            logger.info(
+                "【架构】EXEC 【%s】竖线 → 直连 LLM（无 ReAct）",
+                arch_trace.path_cn(turn.path),
             )
             assembled = build_messages(turn, history, message, embed_system=True)
             result = self.llm.invoke(assembled, config=cfg)
@@ -613,8 +615,11 @@ class DawnAgent:
                 total_tokens = prompt_tokens + completion_tokens
 
         latency_ms = int((time.time() - started) * 1000)
-        arch_trace.done_banner(
-            turn.path, latency_ms=latency_ms, answer_len=len(answer or "")
+        logger.info(
+            "【架构】========== 本轮结束【%s】latency=%sms answer_len=%s ==========",
+            arch_trace.path_cn(turn.path),
+            latency_ms,
+            len(answer or ""),
         )
         self._persist(
             userid=userid,
@@ -680,6 +685,108 @@ def get_agent() -> DawnAgent:
     return _agent
 
 
+def _resolve_card_bypass(
+    sid: str,
+    message: str,
+    client_event: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """看这次请求是不是「用户点了某张卡」。
+
+    有 client_event 且某个技能认领 → 返回旁路结果（answer/options/action_line）；
+    没有 / 都不认 → 返回 None，后面照常走路由和大模型。
+
+    client_event.kind（前端点卡时带上，枚举固定）：
+      product  点商品卡 → 需 skuId；售卖阶段 select_sku
+      pay      点支付卡 → 需 orderId；售卖阶段 confirm_pay
+      seat     点工位卡 → orderId 填工位号（如 T3-12-08）
+      asset    点设备卡 → orderId 填资产号（如 AST-D01）
+      order    点退款订单卡 → 需 orderId；确认最近一笔或列表选单
+
+    认领顺序固定：商品/支付 → 报修(seat/asset) → 退款(order)。
+    """
+    from app.agent.product_skill import try_handle_product_client_event
+    from app.agent.skills import try_handle_refund_client_event
+    from app.agent.workplace_skill import try_handle_workplace_client_event
+
+    bypass = try_handle_product_client_event(sid, message, client_event)
+    if bypass:
+        return bypass
+    bypass = try_handle_workplace_client_event(sid, message, client_event)
+    if bypass:
+        return bypass
+    return try_handle_refund_client_event(sid, message, client_event)
+
+
+async def _stream_card_bypass_turn(
+    *,
+    agent: DawnAgent,
+    sid: str,
+    turn_id: str,
+    userid: str,
+    message: str,
+    bypass: dict[str, Any],
+    started: float,
+) -> AsyncIterator[dict[str, Any]]:
+    """点卡成功后的固定收尾（不再问大模型）。
+
+    顺序：提示进度 → 记一笔动作 → 把答复发下去 → 写库 → 若有新卡片再推 → done。
+    """
+    import asyncio
+
+    from app.agent.context_inject import schedule_persist_memory
+
+    answer = str(bypass.get("answer") or "")
+    options = list(bypass.get("options") or [])
+    action_line = str(bypass.get("action_line") or "卡片旁路")
+    if "报修" in action_line:
+        status_msg = "正在处理报修…"
+    elif "退款" in action_line:
+        status_msg = "正在处理退款…"
+    else:
+        status_msg = "正在处理选购…"
+
+    yield {"type": "status", "phase": "generating", "message": status_msg}
+    await asyncio.sleep(0)
+    yield {"type": "action", "content": action_line, "seg": 0}
+    await asyncio.sleep(0)
+    if answer:
+        yield {"type": "token", "content": answer}
+        await asyncio.sleep(0)
+
+    latency_ms = int((time.time() - started) * 1000)
+    segments = [{"kind": "actions", "items": [action_line]}]
+    agent._persist(
+        userid=userid,
+        session_id=sid,
+        turn_id=turn_id,
+        question=message,
+        answer=answer,
+        prompt_tokens=0,
+        completion_tokens=0,
+        total_tokens=0,
+        latency_ms=latency_ms,
+        thinking=[],
+        actions=[action_line],
+        segments=segments,
+        options=options,
+    )
+    schedule_persist_memory(userid=userid, question=message, answer=answer)
+    if options:
+        yield {"type": "options", "options": options}
+    yield {
+        "type": "done",
+        "session_id": sid,
+        "turn_id": turn_id,
+        "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+        },
+        "model": settings.llm_model,
+        "latency_ms": latency_ms,
+    }
+
+
 async def astream_chat(
     message: str,
     session_id: str | None = None,
@@ -687,83 +794,75 @@ async def astream_chat(
     userid: str,
     client_event: dict[str, Any] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
-    """流式问答主入口 —— 只产出「事件 dict」，不碰 HTTP。
+    """流式问答应用服务（≈ Spring @Service 方法，返回 Flux<Event>）。
 
-    参数：
-      message       用户本轮输入
-      session_id    可空；空则新建。续聊时前端带上
-      userid        用户 ID（UUID）；历史与记忆均按此隔离
-      client_event  可选；商品/支付卡点击旁路（不经 ReAct 猜 action）
+    职责边界：只产出事件 dict，不写 HTTP/SSE 帧；由 chat_stream 做协议适配。
 
-    返回：AsyncIterator ≈ Java 的流式 Iterator / Flux，每来一个 dict 就推一帧 SSE
+    Java 对照：
+      AsyncIterator[dict]  ≈  Flux<ChatEvent> / Iterator<Event>
+      DawnAgent            ≈  进程内单例 Facade（持有 LLM + 工具图）
+      session_id           ≈  会话号（空则开新会话；校验归属后复用）
+      turn_id              ≈  本轮业务流水号（落库 user/assistant 共用）
+      client_event         ≈  前端点卡命令（见 _resolve_card_bypass 的 kind 枚举）
+
+    流水线（顺序固定）：
+      1) 准备上下文（session / status）
+      2) 点了卡 → 旁路执行并结束本轮；没点卡继续
+      3) plan_turn 硬路由分竖线（chitchat|knowledge|tool|mixed）
+      4) 闲聊/知识：直连 LLM；工具/混合：ReAct 调工具
+      5) 收尾：拼正文、抽卡片、落库、options/done
+
+    事件 type：session | status | thinking | action | token | options | done
+
+    @param message: 用户本轮输入
+    @param session_id: 可空；续聊时由前端带回
+    @param userid: 用户 UUID；历史与记忆隔离键
+    @param client_event: 可选；点卡时带 kind=product|pay|seat|asset|order
+    @return: 异步事件流，上层逐条转成 SSE
     """
     import asyncio
 
-    from app.agent.product_skill import (
-        consume_product_options_for_emit,
-        try_handle_product_client_event,
-    )
+    from app.agent.product_skill import consume_product_options_for_emit
     from app.agent.skills import (
         ensure_refund_options_after_turn,
         set_current_session_id,
-        try_handle_refund_client_event,
     )
     from app.agent.trace import begin_nested_trace, drain_nested_events, end_nested_trace
-    from app.agent.workplace_skill import (
-        consume_workplace_options_for_emit,
-        try_handle_workplace_client_event,
-    )
+    from app.agent.workplace_skill import consume_workplace_options_for_emit
 
-    # ========== ① 开场准备（进 ReAct 之前）==========
-    # agent ≈ 进程内单例 Service（里面挂着 LLM + 工具图）
-    agent = get_agent()
-    # 没有 session 就新建；有则校验归属后沿用（≈ ThreadLocal 会话号）
-    sid = ensure_session_id(session_id, userid)
-    # 全局挂上本轮 session：refund 在别的线程里跑时靠它读 pending，
-    # 不要信模型自己编的 session_id 参数
-    set_current_session_id(sid)
-    turn_id = uuid.uuid4().hex  # 本轮唯一 ID，落库 user+assistant 两行共用
+    # ----- Phase 1: 开场准备 -----
+    agent = get_agent()  # 拿单例大脑（LLM + 工具图）
+    sid = ensure_session_id(session_id, userid)  # 有旧会话且未过期就续上，否则新建
+    set_current_session_id(sid)  # 挂到「当前会话」，工具里读 pending 用；别信模型瞎填的 id
+    turn_id = uuid.uuid4().hex  # 本轮流水号，落库问答两行共用
     started = time.time()
-    cfg = _run_config()  # 图运行配置：最多 25 步 + IO 日志回调
-    # 打开「嵌套轨迹」队列：refund 父/子 agent 往里写，本方法往外读
-    # token 要在 finally 里 reset，否则脏到下一个 HTTP 请求
-    nested_token = begin_nested_trace()
+    cfg = _run_config()  # 图怎么跑：最多 25 步 + 打 IO 日志
+    nested_token = begin_nested_trace()  # 打开子工具轨迹队列，finally 里必须关掉
 
-    # 第一帧：告诉前端「用这个 session 续聊」
-    yield {"type": "session", "session_id": sid, "turn_id": turn_id}
-    # 诚实进度：首包 thinking 前的空白期，让前端立刻画出阶段文案
+    yield {"type": "session", "session_id": sid, "turn_id": turn_id}  # 告诉前端：用这个 session 续聊
     yield {
         "type": "status",
         "phase": "preparing",
         "message": "正在准备上下文…",
     }
-    await asyncio.sleep(0)
+    await asyncio.sleep(0)  # 让出事件循环，让上面几帧先推出去
 
-    # ---------- 本轮内存状态（方法结束就丢，持久化靠后面 _persist）----------
-    parts: list[str] = []  # 用户可见正文的碎 token，最后 "".join → answer
-    # segments：给前端画「Thought / 工具 / Thought / …」交替时间线
-    #   例：[{kind:thinking, content:"…"}, {kind:actions, items:["调用 refund", …]}, …]
-    #   seg 下标 = 前端第几个框
-    segments: list[dict[str, Any]] = []
-    current_kind: str | None = None  # 当前正在往哪类框里追加
-    # 流式时同一个 tool_call 会拆成多个 chunk，用 id:name 去重，避免刷屏
-    seen_tool_calls: set[str] = set()
+    # 本轮堆状态（方法结束即丢；持久化只走 _persist）
+    parts: list[str] = []  # 可见正文碎片 → join 成 answer
+    segments: list[dict[str, Any]] = []  # UI 时间线：thinking / actions 交替段
+    current_kind: str | None = None
+    seen_tool_calls: set[str] = set()  # 流式 tool_call 半包去重
     prompt_tokens = 0
     completion_tokens = 0
     total_tokens = 0
-    input_msgs: list[Any] = []  # 喂给图的消息列表（历史+本轮），收尾兜底还要用
+    input_msgs: list[Any] = []  # 喂给图的消息；收尾空答兜底复用
 
     def _ensure_seg(kind: str) -> int:
-        """保证有一个 kind 框可写；从 thinking 切到 actions（或反过来）就新开一段。
-
-        为什么要分段：工具跑完后模型又会想一轮，前端要新开一个 Thought，
-        不能和工具前的思考糊在同一个框里。返回值 = seg，前端按它分框。
-        """
+        """切换 thinking↔actions 时新开一段（≈ 前端新开一个框）。返回 seg 下标。"""
         nonlocal current_kind
         if current_kind != kind:
             if kind == "thinking":
                 segments.append({"kind": "thinking", "content": ""})
-                # 新思考轮次：清空去重集合，允许再次展示同名工具
                 seen_tool_calls.clear()
             else:
                 segments.append({"kind": "actions", "items": []})
@@ -771,10 +870,7 @@ async def astream_chat(
         return len(segments) - 1
 
     def _emit_thinking(delta: str):
-        """把一小段思考写入 segments，并返回可直接 yield 的事件 dict。
-
-        返回 None 表示没内容，调用方不要 yield。
-        """
+        """追加思考增量；空串返回 None（调用方勿 yield）。"""
         text = delta or ""
         if not text:
             return None
@@ -783,7 +879,7 @@ async def astream_chat(
         return {"type": "thinking", "content": text, "seg": idx}
 
     def _emit_action(line: str):
-        """把一行工具轨迹写入当前 actions 段（同段相同文案只留一次）。"""
+        """追加一行工具轨迹；同段去重。"""
         text_line = (line or "").strip()
         if not text_line:
             return None
@@ -795,12 +891,7 @@ async def astream_chat(
         return {"type": "action", "content": text_line, "seg": idx}
 
     async def _flush_nested():
-        """把 trace 队列里积压的「嵌套 agent 步骤」全部推出去。
-
-        类比：refund 在子线程干活时往 BlockingQueue 塞日志；
-        这里是主协程 poll 队列，转成 thinking/action 事件。
-        await asyncio.sleep(0) ≈ Thread.yield()，避免连续 yield 占死事件循环。
-        """
+        """排空嵌套轨迹队列（≈ 子线程 BlockingQueue → 主线程转 thinking/action）。"""
         for kind, payload in drain_nested_events():
             if kind == "thinking":
                 evt = _emit_thinking(payload)
@@ -808,76 +899,27 @@ async def astream_chat(
                 evt = _emit_action(payload)
             if evt:
                 yield evt
-                await asyncio.sleep(0)
+                await asyncio.sleep(0)  # ≈ Thread.yield，让出事件循环
 
     try:
-        # ========== ①b 卡片点击旁路（跳过 ReAct）==========
-        bypass = try_handle_product_client_event(sid, message, client_event)
-        if not bypass:
-            bypass = try_handle_workplace_client_event(sid, message, client_event)
-        if not bypass:
-            bypass = try_handle_refund_client_event(sid, message, client_event)
-        if bypass:
-            answer = str(bypass.get("answer") or "")
-            options = list(bypass.get("options") or [])
-            action_line = str(bypass.get("action_line") or "卡片旁路")
-            if "报修" in action_line:
-                status_msg = "正在处理报修…"
-            elif "退款" in action_line:
-                status_msg = "正在处理退款…"
-            else:
-                status_msg = "正在处理选购…"
-            yield {
-                "type": "status",
-                "phase": "generating",
-                "message": status_msg,
-            }
-            await asyncio.sleep(0)
-            evt = _emit_action(action_line)
-            if evt:
-                yield evt
-                await asyncio.sleep(0)
-            if answer:
-                parts.append(answer)
-                yield {"type": "token", "content": answer}
-                await asyncio.sleep(0)
-            latency_ms = int((time.time() - started) * 1000)
-            agent._persist(
-                userid=userid,
-                session_id=sid,
+        # ----- Phase 2: 点卡旁路 -----
+        # 看前端有没有带 client_event；有则认领并直接收尾，不再问路/调模型
+        bypass = _resolve_card_bypass(sid, message, client_event)
+        if bypass is not None:
+            # 固定推：进度 → 动作 → 正文 → 落库 → 卡片? → done
+            async for evt in _stream_card_bypass_turn(
+                agent=agent,
+                sid=sid,
                 turn_id=turn_id,
-                question=message,
-                answer=answer,
-                prompt_tokens=0,
-                completion_tokens=0,
-                total_tokens=0,
-                latency_ms=latency_ms,
-                thinking=[],
-                actions=[action_line],
-                segments=segments,
-                options=options,
-            )
-            from app.agent.context_inject import schedule_persist_memory
-
-            schedule_persist_memory(userid=userid, question=message, answer=answer)
-            if options:
-                yield {"type": "options", "options": options}
-            yield {
-                "type": "done",
-                "session_id": sid,
-                "turn_id": turn_id,
-                "usage": {
-                    "prompt_tokens": 0,
-                    "completion_tokens": 0,
-                    "total_tokens": 0,
-                },
-                "model": settings.llm_model,
-                "latency_ms": latency_ms,
-            }
+                userid=userid,
+                message=message,
+                bypass=bypass,
+                started=started,
+            ):
+                yield evt
             return
 
-        # ========== ② 外层编排分竖线 + 跑对应执行器 ==========
-        # ReAct 只在 tool/mixed 竖线内部；闲聊/知识直连 LLM。
+        # ----- Phase 3: 路由，决定本轮走哪条竖线 -----
         from app.agent.orchestrator import build_messages, filter_tools
 
         yield {
@@ -887,48 +929,52 @@ async def astream_chat(
         }
         await asyncio.sleep(0)
 
+        # plan_turn：洗问题 → 判意图 → 检索知识（如需）→ 产出 TurnPlan + 历史消息
+        # 放到线程池，避免阻塞事件循环
         turn, history = await asyncio.to_thread(
             agent.plan_turn, message, sid, userid
         )
         from app.agent import arch_trace
 
-        lane_cn = arch_trace.path_cn(turn.path)
-        arch_trace.exec_banner(
-            turn.path,
-            detail=arch_trace.path_exec_desc(turn.path),
+        lane_cn = arch_trace.path_cn(turn.path)  # 竖线英文名 → 中文展示
+        exec_desc = arch_trace.path_exec_desc(turn.path)
+        logger.info(
+            "【架构】EXEC ▶ 进入【%s】竖线执行 | %s",
+            lane_cn,
+            exec_desc,
         )
-        # 前端也能看见「本轮是哪条竖线」
         yield {
             "type": "status",
             "phase": "routed",
             "path": turn.path,
-            "message": f"本轮竖线【{lane_cn}】：{arch_trace.path_exec_desc(turn.path)}",
+            "message": f"本轮竖线【{lane_cn}】：{exec_desc}",
         }
         await asyncio.sleep(0)
 
+        # 要不要开工具循环：计划说要 + 不是 MockLLM + 本竖线有允许的工具
         use_react = bool(
             turn.use_react
             and not isinstance(agent.llm, MockLLM)
             and turn.allowed_tool_names
         )
+        # 从全量工具里按白名单裁一截（闲聊/知识竖线这里为空）
         path_tools = filter_tools(agent.tools, turn.allowed_tool_names) if use_react else []
         if use_react and not path_tools:
             use_react = False
 
-        # 流式路径：混合竖线也走 ReAct.astream（保留思考/工具轨迹）。
-        # 同步 DAG（execute_mixed_sync）只给 ask() 用；在这里跑会：
-        # 1) 吞掉 thinking/tool SSE；2) graph.invoke 调异步工具报
-        #   「StructuredTool does not support sync invocation」。
+        # 流式场景：混合竖线也走 ReAct，才能一边想一边调工具给前端看；
+        # 同步 DAG 只给 ask() 用，这里 invoke 会吞掉流式事件。
         path_graph = None
         if use_react:
+            # 按本竖线工具 + system 提示，临时组一张 ReAct 图
             path_graph = agent.build_path_graph(
                 tools=path_tools, system_prompt=turn.system_prompt
             )
             if turn.use_dag:
-                arch_trace.step(
-                    "EXEC",
-                    "混合竖线流式执行：任务计划已注入 System，走 ReAct.astream（可见思考/工具）",
+                logger.info(
+                    "【架构】EXEC 混合竖线流式执行：任务计划已注入 System，走 ReAct.astream（可见思考/工具）"
                 )
+        # 拼最终喂给模型的消息列表（历史 + 本轮；直连 LLM 时把 system 嵌进去）
         input_msgs = build_messages(
             turn, history, message, embed_system=not use_react
         )
@@ -940,73 +986,58 @@ async def astream_chat(
         }
         await asyncio.sleep(0)
         if turn.path == "chitchat":
-            arch_trace.step("EXEC", "闲聊竖线 → 直连 LLM，跳过知识库与工具")
+            logger.info("【架构】EXEC 闲聊竖线 → 直连 LLM，跳过知识库与工具")
         elif turn.path == "knowledge":
-            arch_trace.step("EXEC", "知识竖线 → 直连 LLM 生成回答")
+            logger.info("【架构】EXEC 知识竖线 → 直连 LLM 生成回答")
         elif use_react:
-            arch_trace.step(
-                "EXEC",
-                "工具/混合竖线 → 流式 ReAct",
-                tools=[getattr(t, "name", "?") for t in path_tools],
+            logger.info(
+                "【架构】EXEC 工具/混合竖线 → 流式 ReAct | tools=%s",
+                [getattr(t, "name", "?") for t in path_tools],
             )
 
+        # ----- Phase 4a: 闲聊 / 知识 / Mock —— 只跟模型聊天，不调工具 -----
         if not use_react or path_graph is None:
-            # —— 竖线：闲聊 / 知识 / Mock —— 直连 LLM，无工具循环
             async for chunk in agent.llm.astream(input_msgs, config=cfg):
-                reason = _chunk_reasoning(chunk)
+                reason = _chunk_reasoning(chunk)  # 抠出「心里话」字段（如 reasoning_content）
                 evt = _emit_thinking(reason) if reason else None
                 if evt:
                     yield evt
                     await asyncio.sleep(0)
-                text = _chunk_text(chunk)
+                text = _chunk_text(chunk)  # 抠出对用户可见的正文
                 if text:
                     parts.append(text)
                     yield {"type": "token", "content": text}
                     await asyncio.sleep(0)
-                p, c, t = _usage_from_response(chunk)
+                p, c, t = _usage_from_response(chunk)  # 厂商回的 token 用量（有则记）
                 if t:
                     prompt_tokens, completion_tokens, total_tokens = p, c, t
         else:
-            # —— 竖线：工具 / 混合 —— 仅本竖线工具集上的 ReAct ——
-            #
-            # 难点：refund 内部用 asyncio.to_thread 同步 invoke 父/子 agent。
-            # 若写成「async for chunk in graph」死等下一包，那整段工具执行期间
-            # 事件循环转不动，嵌套步骤要等 refund 全部结束后才一次性喷出来。
-            #
-            # 所以改成「手写轮询」：
-            #   ① 先 create_task(下一包 graph 消息)
-            #   ② 最多等 50ms；超时 → 去刷嵌套队列 → 再等
-            #   ③ 等到了 → 处理这一包（思考/调工具/工具返回/正文）→ 再挂下一包
+            # ----- Phase 4b: 工具 / 混合 —— ReAct 边想边调工具 -----
+            # 不能写死 async for：工具内部会堵线程，嵌套轨迹要边等边刷。
+            # 做法：挂起「下一包」→ 最多等 50ms → 超时先把子工具日志刷出去。
             agen = path_graph.astream(
                 {"messages": input_msgs},
                 stream_mode="messages",
                 config=cfg,
             ).__aiter__()
-            # 预先挂起「取下一包」；后面用 wait(timeout) 非阻塞地看它好了没
             next_item: asyncio.Task | None = asyncio.create_task(anext(agen))
             while next_item is not None:
-                # --- 轮询节拍：先吐嵌套，再瞅一眼 graph ---
+                # 先把子 agent 塞进队列的思考/动作推给前端
                 async for nested_evt in _flush_nested():
                     yield nested_evt
-                # 最多堵 50ms 等 graph；没好就 continue，下一圈继续刷嵌套
                 done, _ = await asyncio.wait({next_item}, timeout=0.05)
                 if not done:
-                    continue  # graph 还在想/工具还在跑 → 回去刷队列
+                    continue  # 图还在跑，回去继续刷嵌套日志
 
-                # --- graph 来了一包 ---
                 try:
                     item = next_item.result()
                 except StopAsyncIteration:
-                    # 流结束（≈ Iterator 没了）
                     next_item = None
                     break
-                # 立刻再挂「再下一包」，与下面处理并行准备
-                next_item = asyncio.create_task(anext(agen))
-                # stream_mode=messages 时 item 可能是 (message, metadata) 元组
+                next_item = asyncio.create_task(anext(agen))  # 立刻预订下一包
                 chunk = item[0] if isinstance(item, tuple) else item
 
-                # --- 拆包 (1)：外层模型「心里话」→ Thought ---
-                # 百炼等模型把思考放在 reasoning_content，不是 content
+                # (1) 模型心里话 → 前端 Thought 框
                 reason = _chunk_reasoning(chunk)
                 if reason:
                     evt = _emit_thinking(reason)
@@ -1014,12 +1045,10 @@ async def astream_chat(
                         yield evt
                         await asyncio.sleep(0)
 
-                # --- 拆包 (2)：外层要调技能了（如 refund）→ action「调用工具」---
-                # tool_calls = 完整调用；tool_call_chunks = 流式半包；两种都扫
+                # (2) 模型要调工具了（完整包或流式半包）→ 前端动作行
                 tool_calls = getattr(chunk, "tool_calls", None) or []
                 tool_call_chunks = getattr(chunk, "tool_call_chunks", None) or []
                 for tc in list(tool_calls) + list(tool_call_chunks):
-                    # LangChain 有时给 dict，有时给对象，所以两套取值
                     if isinstance(tc, dict):
                         name = str(tc.get("name") or "").strip()
                         args = tc.get("args") or tc.get("arguments")
@@ -1034,9 +1063,8 @@ async def astream_chat(
                         continue
                     dedupe_key = f"{tc_id}:{name}"
                     if dedupe_key in seen_tool_calls:
-                        continue  # 同一调用的后续半包，跳过
+                        continue  # 同一调用的后续半包，别重复刷屏
                     seen_tool_calls.add(dedupe_key)
-                    # 参数预览截短，避免 action 一行太长
                     detail = ""
                     if isinstance(args, dict) and args:
                         detail = " · " + ", ".join(
@@ -1047,12 +1075,10 @@ async def astream_chat(
                         yield evt
                         await asyncio.sleep(0)
 
-                # 外层刚发起 refund 后，线程里父/子步骤会很快进队列 → 再刷
                 async for nested_evt in _flush_nested():
                     yield nested_evt
 
-                # --- 拆包 (2b)：外层工具结果回来了 → action「工具返回」---
-                # ToolMessage ≈ 下游 RPC 的 response，content 是工具返回字符串
+                # (2b) 工具结果回来了（ToolMessage）→ 再记一行动作
                 msg_type = getattr(chunk, "type", "") or chunk.__class__.__name__
                 if (
                     msg_type in {"tool", "ToolMessage"}
@@ -1069,35 +1095,32 @@ async def astream_chat(
                         yield evt
                         await asyncio.sleep(0)
 
-                # --- 拆包 (3)：对用户说的话 → token ---
-                # 只有「纯 AI 正文、且本包没夹带 tool_calls」才算回复。
-                # 模型一边想调工具一边带的 content 不要当最终答案。
+                # (3) 对用户说的话 → token（带着 tool_calls 的 content 不算最终答）
                 text = _chunk_text(chunk)
                 if text and isinstance(chunk, (AIMessage, AIMessageChunk)):
                     if not (tool_calls or tool_call_chunks):
                         parts.append(text)
                         yield {"type": "token", "content": text}
                         await asyncio.sleep(0)
-                # 用量：有就更新（往往最后一包才带）
                 p, c, t = _usage_from_response(chunk)
                 if t:
                     prompt_tokens, completion_tokens, total_tokens = p, c, t
 
-            # while 结束：再 drain 一次，防止最后几条嵌套日志留在队列里
+            # 图结束了，把队列里残留的嵌套日志再清一遍
             async for nested_evt in _flush_nested():
                 yield nested_evt
 
-        # ========== ③ 收尾：正文 / 卡片 / 落库 / done ==========
+        # ----- Phase 5: 收尾 -----
         answer = "".join(parts)
         if not answer and agent._graph is not None:
-            # 流式偶发空正文：阻塞再跑一整遍图，至少给用户一句话
+            # 流式偶尔空答：同步再跑一遍默认图，至少挤出一句话
             result = agent._graph.invoke({"messages": input_msgs}, config=cfg)
             answer = _last_ai_text(result.get("messages") or [])
             if answer:
                 yield {"type": "token", "content": answer}
 
         if total_tokens == 0:
-            # 模型没回 usage 时本地估一个，方便计费展示和落库
+            # 厂商没给 usage 时，本地粗估一下方便展示/落库
             prompt_tokens = estimate_messages_tokens(
                 input_msgs or [HumanMessage(content=message)]
             )
@@ -1105,14 +1128,14 @@ async def astream_chat(
             total_tokens = prompt_tokens + completion_tokens
 
         latency_ms = int((time.time() - started) * 1000)
-        from app.agent import arch_trace as _arch
-
-        _arch.done_banner(
-            getattr(turn, "path", "?") if "turn" in locals() else "?",
-            latency_ms=latency_ms,
-            answer_len=len(answer or ""),
+        _done_path = getattr(turn, "path", "?") if "turn" in locals() else "?"
+        logger.info(
+            "【架构】========== 本轮结束【%s】latency=%sms answer_len=%s ==========",
+            arch_trace.path_cn(_done_path) if _done_path != "?" else "?",
+            latency_ms,
+            len(answer or ""),
         )
-        # 从 segments 抽出扁平列表，兼容旧前端 / meta 字段
+
         thinking_store = [
             s["content"]
             for s in segments
@@ -1124,7 +1147,7 @@ async def astream_chat(
             if s.get("kind") == "actions"
             for item in (s.get("items") or [])
         ]
-        # 卡片优先级：本轮商品/工位 emit > 退款 emit；避免退款兜底「卡片」误伤商品卡
+        # 本轮有没有真正调过售卖/报修（用来决定卡片优先级）
         product_called = any(
             "productpurchase" in (a or "").lower().replace("_", "")
             or "product_purchase" in (a or "").lower()
@@ -1135,11 +1158,13 @@ async def astream_chat(
             or "workplace_repair" in (a or "").lower()
             for a in action_parts
         )
-        options = consume_product_options_for_emit(sid)
+        # 从各技能缓存里取出本轮要展示的卡片；商品 > 报修 > 退款
+        options = consume_product_options_for_emit(sid)  # 拿走售卖卡（取走即清空缓存）
         if not options:
-            options = consume_workplace_options_for_emit(sid)
+            options = consume_workplace_options_for_emit(sid)  # 否则试报修卡
         refund_called = any("refund" in (a or "").lower() for a in action_parts)
         if not options:
+            # 再试退款卡；若本轮已是售卖/报修则 suppress，避免退款兜底盖掉
             options = ensure_refund_options_after_turn(
                 sid,
                 user_text=message,
@@ -1148,11 +1173,11 @@ async def astream_chat(
                 suppress=product_called or workplace_called,
             )
         elif product_called or workplace_called:
-            # 本轮已走售卖/报修：清掉误触的退款待确认，避免下一轮再被 hint 拉回去
             from app.agent.skills import clear_pending_refund
 
-            clear_pending_refund(sid)
-        # 同一 turn_id 写 user + assistant 两行；options/segments 进 meta 供历史回放
+            clear_pending_refund(sid)  # 清掉误挂的退款待确认，免下一轮被拉回去
+
+        # 同一 turn_id 写 user + assistant 两行；思考/动作/卡片进 meta，历史页能回放
         agent._persist(
             userid=userid,
             session_id=sid,
@@ -1168,13 +1193,11 @@ async def astream_chat(
             segments=segments,
             options=options,
         )
-        # SSE：落库后异步写记忆，立刻继续发 options / done
         from app.agent.context_inject import schedule_persist_memory
 
-        schedule_persist_memory(userid=userid, question=message, answer=answer)
+        schedule_persist_memory(userid=userid, question=message, answer=answer)  # 异步写长期记忆，不堵 SSE
         if options:
-            yield {"type": "options", "options": options}
-        # 最后一帧：前端关 loading、刷会话列表
+            yield {"type": "options", "options": options}  # 推卡片给前端渲染
         yield {
             "type": "done",
             "session_id": sid,
@@ -1186,7 +1209,6 @@ async def astream_chat(
             },
             "model": settings.llm_model,
             "latency_ms": latency_ms,
-        }
+        }  # 最后一帧：前端关 loading
     finally:
-        # 成功、异常都要卸掉嵌套上下文（≈ 清 ThreadLocal），避免串到下一请求
-        end_nested_trace(nested_token)
+        end_nested_trace(nested_token)  # 无论成败都清掉嵌套上下文，别串到下一请求

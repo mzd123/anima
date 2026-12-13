@@ -217,42 +217,39 @@ def plan_turn(
       // 然后 service 根据 plan.path 选执行器
     history 参数留给扩展（当前主要用 history_snippets）；userid 用于记忆隔离。
     """
-    arch_trace.step(
-        "S0",
-        "用户输入入场",
-        session=session_id,
-        userid=userid,
-        原话=(message or "")[:80],
+    logger.info(
+        "【架构】S0 用户输入入场 | session=%s | userid=%s | 原话=%r",
+        session_id,
+        userid,
+        (message or "")[:80],
     )
 
     # S1 查询管线（架构图最上方：会话补全/轻清洗）
-    arch_trace.step("S1", "会话补全 + 轻清洗 + 检索改写 ▶")
+    logger.info("【架构】S1 会话补全 + 轻清洗 + 检索改写 ▶")
     prepared = prepare_query(message, history_snippets=history_snippets or [])
     route_text = prepared.contextualized or prepared.cleaned or prepared.original or message
-    arch_trace.step(
-        "S1",
-        "管线完成",
-        cleaned=prepared.cleaned[:60],
-        指代补全=prepared.contextualized_applied,
-        contextualized=route_text[:60],
-        retrieval=prepared.retrieval_query[:60],
-        notes=prepared.notes,
+    logger.info(
+        "[query改写] 管线完成 | cleaned=%s | 指代补全=%s | contextualized=%s | retrieval=%s | notes=%s",
+        (prepared.cleaned or "")[:60],
+        prepared.contextualized_applied,
+        (route_text or "")[:60],
+        (prepared.retrieval_query or "")[:60],
+        prepared.notes,
     )
 
     # S2 硬路由（架构图菱形：技能/意图路由，可多标签）
-    arch_trace.step("S2", "技能/意图硬路由 ▶")
+    logger.info("【架构】S2 技能/意图硬路由 ▶")
     if settings.skill_router_enabled:
         route = route_skills(route_text)
         route = build_task_plan(route_text, route)
-        arch_trace.step(
-            "S2",
-            "路由完成（规则解析→模型判定）",
-            decided_by=getattr(route, "decided_by", "?"),
-            primary=route.primary,
-            labels=route.labels,
-            conf=round(route.confidence, 2),
-            reason=route.reason,
-            tasks=[t.get("id") for t in (route.tasks or [])],
+        logger.info(
+            "【架构】S2 路由完成（规则解析→模型判定） | decided_by=%s | primary=%s | labels=%s | conf=%s | reason=%s | tasks=%s",
+            getattr(route, "decided_by", "?"),
+            route.primary,
+            route.labels,
+            round(route.confidence, 2),
+            route.reason,
+            [t.get("id") for t in (route.tasks or [])],
         )
     else:
         route = RoutePlan(
@@ -261,7 +258,7 @@ def plan_turn(
             confidence=0.5,
             reason="router_disabled",
         )
-        arch_trace.step("S2", "硬路由关闭 → 默认 knowledge")
+        logger.info("【架构】S2 硬路由关闭 → 默认 knowledge")
 
     # S2b 进行中状态机可覆盖路由（≈ 工作流锁）
     # 用 cleaned 原话（非指代补全）识别卡点选，避免「关于「其他」：T3-12-08」干扰
@@ -273,15 +270,14 @@ def plan_turn(
         route.primary = LABEL_MIXED if LABEL_KNOWLEDGE in route.labels else pending
         route.reason = f"{route.reason};pending={pending}"
         route = build_task_plan(route_text, route)
-        arch_trace.step(
-            "S2b",
-            "状态机接管覆盖路由",
-            pending=pending,
-            primary=route.primary,
-            labels=route.labels,
+        logger.info(
+            "【架构】S2b 状态机接管覆盖路由 | pending=%s | primary=%s | labels=%s",
+            pending,
+            route.primary,
+            route.labels,
         )
     else:
-        arch_trace.step("S2b", "无进行中状态机，保持路由结果")
+        logger.info("【架构】S2b 无进行中状态机，保持路由结果")
 
     # S3 定竖线（四选一）——最关键，一眼看出闲聊/知识/工具/混合
     path = resolve_path(route, pending_label=pending)
@@ -289,43 +285,52 @@ def plan_turn(
     use_react = path in ("tool", "mixed")
     use_dag = path == "mixed" and settings.dag_executor_enabled
     allowed = allowed_tools_for(route, pending_label=pending) if use_react else set()
-    arch_trace.lane_banner(
+    lane = arch_trace.path_cn(path)
+    logger.info(
+        "【架构】========== 本轮竖线【%s】path=%s ==========",
+        lane,
         path,
-        primary=route.primary,
-        labels=route.labels,
-        reason=route.reason,
     )
-    arch_trace.step(
-        "S3",
-        f"竖线开关 | skip_kb={skip_kb} use_react={use_react} use_dag={use_dag}",
-        tools=sorted(allowed),
+    logger.info(
+        "【架构】LANE 判定结果 | 竖线=%s | primary=%s | labels=%s | reason=%s | 执行=%s",
+        lane,
+        route.primary,
+        route.labels,
+        route.reason,
+        arch_trace.path_exec_desc(path),
+    )
+    logger.info(
+        "【架构】S3 竖线开关 | skip_kb=%s | use_react=%s | use_dag=%s | tools=%s",
+        skip_kb,
+        use_react,
+        use_dag,
+        sorted(allowed),
     )
 
     # S4 知识竖线特有：子查询分解（闲聊跳过）
     sub_queries: list[str] = []
     if skip_kb:
-        arch_trace.step("S4", "闲聊竖线 → 跳过知识子查询分解")
+        logger.info("【架构】S4 闲聊竖线 → 跳过知识子查询分解")
     elif path in ("knowledge", "mixed"):
-        arch_trace.step("S4", "知识子查询分解 ▶")
+        logger.info("【架构】S4 知识子查询分解 ▶")
         sub_queries = decompose_retrieval_queries(
             route_text,
             primary=prepared.retrieval_query,
             max_n=settings.kb_decompose_max,
         )
-        arch_trace.step(
-            "S4",
-            "子查询结果",
-            n=len(sub_queries),
-            queries=sub_queries or ["（单查询）"],
+        logger.info(
+            "【架构】S4 子查询结果 | n=%s | queries=%s",
+            len(sub_queries),
+            sub_queries or ["（单查询）"],
         )
     else:
-        arch_trace.step("S4", "工具竖线 → 可不拆知识子查询（仍可能注入记忆）")
+        logger.info("【架构】S4 工具竖线 → 可不拆知识子查询（仍可能注入记忆）")
 
     # S5 双路检索注入（知识 + 记忆）
     if skip_kb:
-        arch_trace.step("S5", "闲聊竖线 → 跳过知识库 Retrieve（记忆仍可查）")
+        logger.info("【架构】S5 闲聊竖线 → 跳过知识库 Retrieve（记忆仍可查）")
     else:
-        arch_trace.step("S5", "知识库 Retrieve + 记忆 search ▶")
+        logger.info("【架构】S5 知识库 Retrieve + 记忆 search ▶")
     hints = build_retrieval_hints(
         userid=userid,
         message=route_text,
@@ -334,16 +339,15 @@ def plan_turn(
         skip_kb=skip_kb,
     )
     kb_low = any("低置信" in (h or "") for h in hints)
-    arch_trace.step(
-        "S5",
-        "检索注入完成",
-        hint段数=len(hints),
-        kb_low_confidence=kb_low,
-        skip_kb=skip_kb,
+    logger.info(
+        "【架构】S5 检索注入完成 | hint段数=%s | kb_low_confidence=%s | skip_kb=%s",
+        len(hints),
+        kb_low,
+        skip_kb,
     )
 
     # S6 组装竖线 system prompt + 抽槽
-    arch_trace.step("S6", f"组装【{arch_trace.path_cn(path)}】竖线 SystemPrompt ▶")
+    logger.info("【架构】S6 组装【%s】竖线 SystemPrompt ▶", lane)
     if path == "chitchat":
         system_prompt = CHITCHAT_PROMPT
     elif path == "knowledge":
@@ -358,17 +362,16 @@ def plan_turn(
         hint = slot.system_hint()
         if hint:
             system_prompt += "\n\n" + hint
-            arch_trace.step(
-                "S6",
-                "抽槽校验有约束",
-                missing=slot.missing,
-                present=slot.present,
-                transfer=slot.transfer_human,
+            logger.info(
+                "【架构】S6 抽槽校验有约束 | missing=%s | present=%s | transfer=%s",
+                slot.missing,
+                slot.present,
+                slot.transfer_human,
             )
         else:
-            arch_trace.step("S6", "抽槽校验通过，无额外约束")
+            logger.info("【架构】S6 抽槽校验通过，无额外约束")
     elif path in ("chitchat", "knowledge"):
-        arch_trace.step("S6", f"{arch_trace.path_cn(path)}竖线 → 不走抽槽（无工具）")
+        logger.info("【架构】S6 %s竖线 → 不走抽槽（无工具）", lane)
 
     # 买卡竖线：显式钉死「司机号服务端注入，禁止反问」
     if LABEL_PRODUCT in set(route.labels) | {route.primary} or "productPurchase" in allowed:
@@ -378,7 +381,7 @@ def plan_turn(
             "- 用户要买超级版/买卡时：先调 product_purchase 加载手册（若尚未加载），"
             "再立刻 productPurchase(action=start)，不要先口头澄清。\n"
         )
-        arch_trace.step("S6c", "已注入商品售卖约束（禁问司机号，直接 start）")
+        logger.info("【架构】S6c 已注入商品售卖约束（禁问司机号，直接 start）")
 
     try:
         from app.agent.product_skill import product_flow_hint
@@ -387,24 +390,23 @@ def plan_turn(
         rh = refund_flow_hint(session_id)
         if rh:
             system_prompt += "\n\n" + rh
-            arch_trace.step("S6b", "挂载退款状态机提示")
+            logger.info("【架构】S6b 挂载退款状态机提示")
         ph = product_flow_hint(session_id)
         if ph:
             system_prompt += "\n\n" + ph
-            arch_trace.step("S6b", "挂载买卡状态机提示")
+            logger.info("【架构】S6b 挂载买卡状态机提示")
     except Exception as exc:  # noqa: BLE001
         logger.debug("[编排] 状态机提示挂载跳过: %s", exc)
 
-    arch_trace.step(
-        "S7",
-        "计划就绪，交给执行器",
-        竖线=arch_trace.path_cn(path),
-        path=path,
-        react=use_react,
-        dag=use_dag,
-        tools=sorted(allowed),
-        subq=len(sub_queries),
-        hints=len(hints),
+    logger.info(
+        "【架构】S7 计划就绪，交给执行器 | 竖线=%s | path=%s | react=%s | dag=%s | tools=%s | subq=%s | hints=%s",
+        lane,
+        path,
+        use_react,
+        use_dag,
+        sorted(allowed),
+        len(sub_queries),
+        len(hints),
     )
     return TurnPlan(
         path=path,

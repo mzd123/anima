@@ -137,7 +137,12 @@ def needs_contextualize(text: str, history_snippets: list[str] | None) -> bool:
 
 
 def _last_user_topic(history_snippets: list[str]) -> str:
-    """从历史短句里倒着找最近一句用户话，当作启发式补全的「主题」。"""
+    """从历史短句里倒着找最近一句用户话，整句当「主题」（不是抽关键词）。
+
+    历史形如：["用户: 自动续费怎么关闭", "助手: 可在设置里关闭", …]
+    当前用户再说「那这个怎么办」时，这里取到「自动续费怎么关闭」，
+    启发式会拼成：关于「自动续费怎么关闭」：那这个怎么办
+    """
     for h in reversed(history_snippets or []):
         if h.startswith("用户:"):
             return h.split(":", 1)[-1].strip()

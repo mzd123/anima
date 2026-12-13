@@ -4,16 +4,24 @@ from pydantic import BaseModel, Field
 
 
 class ClientEvent(BaseModel):
-    """前端结构化事件（卡片点击旁路，不经模型猜 action）。"""
+    """前端点卡事件（旁路推进状态机，不经大模型猜下一步）。
+
+    kind 枚举：
+      product  商品卡，配合 skuId
+      pay      支付卡，配合 orderId
+      seat     工位卡，orderId=工位号（如 T3-12-08）
+      asset    设备卡，orderId=资产号（如 AST-D01）
+      order    退款订单卡，配合 orderId
+    """
 
     kind: str = Field(
         ...,
-        description="product | pay | seat | asset | order（商品/支付/工位/设备/退款订单卡）",
+        description="product | pay | seat | asset | order",
     )
-    skuId: str | None = Field(default=None, description="商品卡 skuId")
+    skuId: str | None = Field(default=None, description="商品卡 skuId（kind=product）")
     orderId: str | None = Field(
         default=None,
-        description="支付/退款订单号 / 工位 T3-12-08 / 资产 AST-xxx",
+        description="支付/退款订单号，或工位号/资产号（kind=pay|order|seat|asset）",
     )
 
 

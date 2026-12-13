@@ -1,0 +1,13 @@
+{
+  "pythonVersion": "3.12",
+  "venvPath": "brain",
+  "venv": ".venv",
+  "extraPaths": ["brain"],
+  "executionEnvironments": [
+    {
+      "root": "brain",
+      "pythonVersion": "3.12",
+      "extraPaths": ["brain"]
+    }
+  ]
+}
