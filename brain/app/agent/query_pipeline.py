@@ -318,6 +318,238 @@ def _llm_retrieval_rewrite(
         return None
 
 
+def light_prepare(message: str) -> PreparedQuery:
+    """
+    前置轻度改写：只做 light_clean（去表情/填充词等），不看历史、不调指代模型。
+
+    contextualized / retrieval_query 先用清洗结果占位，等最终改写再覆盖。
+    """
+    original = (message or "").strip()
+    if not original:
+        logger.info("[query改写] 轻度改写：空输入，直接返回")
+        return PreparedQuery(
+            original="",
+            cleaned="",
+            contextualized="",
+            retrieval_query="",
+            keep_tokens=[],
+            rewritten=False,
+            contextualized_applied=False,
+            notes=["empty", "light_prepare"],
+        )
+    keep_tokens = extract_keep_tokens(original)
+    cleaned = light_clean(original) or original
+    notes = ["light_prepare"]
+    if cleaned != original:
+        notes.append("light_clean")
+        logger.info(
+            "[query改写] 轻度改写 | 原话=%r → cleaned=%r | keep=%s",
+            original[:60],
+            cleaned[:60],
+            keep_tokens,
+        )
+    else:
+        logger.info(
+            "[query改写] 轻度改写 | 无需清洗 | text=%r | keep=%s",
+            original[:60],
+            keep_tokens,
+        )
+    base = cleaned
+    retrieval = _heuristic_retrieval_rewrite(base, keep_tokens)
+    return PreparedQuery(
+        original=original,
+        cleaned=cleaned,
+        contextualized=base,
+        retrieval_query=retrieval or base,
+        keep_tokens=keep_tokens,
+        rewritten=False,
+        contextualized_applied=False,
+        notes=notes,
+    )
+
+
+def apply_final_rewrite(
+    prepared: PreparedQuery,
+    *,
+    intent: str,
+    merged_slots: dict | None = None,
+    history_snippets: list[str] | None = None,
+    skip_llm: bool = False,
+) -> PreparedQuery:
+    """
+    最终 Query 改写：结合细意图 + 合并槽位，写回 contextualized / retrieval_query。
+
+    - 不改 original（前端/HumanMessage 仍用原话）
+    - 消费约定与旧管线一致：路由/记忆看 contextualized，KB 看 retrieval_query
+    """
+    from app.core.config import settings
+
+    slots = dict(merged_slots or {})
+    base = prepared.cleaned or prepared.original
+    keep_tokens = list(prepared.keep_tokens or extract_keep_tokens(base))
+    notes = list(prepared.notes or [])
+    notes.append("final_rewrite")
+
+    slot_line = ""
+    if slots:
+        parts = [f"{k}={v}" for k, v in slots.items() if v not in (None, "", [])]
+        slot_line = "；".join(parts)
+
+    # 启发式兜底：清洗句 + 槽位摘要
+    heur = base
+    if slot_line:
+        heur = f"{base}（槽位：{slot_line}）"
+    heur = _heuristic_retrieval_rewrite(heur, keep_tokens)
+
+    contextualized = heur
+    retrieval = heur
+    rewritten = False
+    contextualized_applied = bool(slots)
+
+    use_llm = (
+        not skip_llm
+        and settings.intent_final_rewrite_llm
+        and (settings.query_rewrite_enabled or settings.intent_pipeline_enabled)
+    )
+    logger.info(
+        "[query改写] 最终改写准备 | intent=%s | slots=%s | skip_llm=%s | use_llm=%s | base=%r",
+        intent,
+        slots,
+        skip_llm,
+        use_llm,
+        (base or "")[:60],
+    )
+    if use_llm:
+        llm_out = _llm_final_rewrite(
+            base,
+            intent=intent,
+            merged_slots=slots,
+            keep_tokens=keep_tokens,
+            history_snippets=history_snippets,
+        )
+        if llm_out:
+            contextualized = llm_out
+            retrieval = llm_out
+            rewritten = True
+            contextualized_applied = True
+            notes.append("llm_final_rewrite")
+            logger.info(
+                "[query改写] 最终改写(模型)完成 | contextualized=%r | retrieval=%r",
+                contextualized[:60],
+                retrieval[:60],
+            )
+        else:
+            logger.info(
+                "[query改写] 最终改写：模型未产出，用启发式 | heur=%r",
+                heur[:80],
+            )
+    else:
+        logger.info(
+            "[query改写] 最终改写：跳过模型，用启发式 | heur=%r",
+            heur[:80],
+        )
+
+    # 兼容旧开关：仍可再压一轮「检索向」用语
+    if settings.query_rewrite_enabled and not rewritten:
+        llm_ret = _llm_retrieval_rewrite(
+            contextualized, keep_tokens=keep_tokens, history_snippets=history_snippets
+        )
+        if llm_ret:
+            retrieval = llm_ret
+            rewritten = True
+            notes.append("llm_retrieval_rewrite")
+            logger.info(
+                "[query改写] 追加检索向改写 | retrieval=%r",
+                retrieval[:60],
+            )
+
+    logger.info(
+        "[query改写] 最终改写收尾 | cleaned=%s | contextualized=%s | retrieval=%s | notes=%s",
+        (prepared.cleaned or "")[:60],
+        (contextualized or "")[:60],
+        (retrieval or "")[:60],
+        notes,
+    )
+    return PreparedQuery(
+        original=prepared.original,
+        cleaned=prepared.cleaned,
+        contextualized=contextualized or base,
+        retrieval_query=retrieval or contextualized or base,
+        keep_tokens=keep_tokens,
+        rewritten=rewritten,
+        contextualized_applied=contextualized_applied,
+        notes=notes,
+    )
+
+
+def _llm_final_rewrite(
+    cleaned: str,
+    *,
+    intent: str,
+    merged_slots: dict,
+    keep_tokens: list[str],
+    history_snippets: list[str] | None = None,
+) -> str | None:
+    """意图后的终改写：产出一句完整、可检索的中文 query。"""
+    from app.core.config import settings
+
+    key = (settings.llm_api_key or "").strip()
+    if not key or key == "sk-xxx" or settings.agent_mock_llm:
+        return None
+    try:
+        from langchain_core.messages import HumanMessage, SystemMessage
+        from langchain_openai import ChatOpenAI
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[query改写] 终改写依赖导入失败: %s", exc)
+        return None
+
+    keep = ", ".join(keep_tokens) if keep_tokens else "（无）"
+    slots_json = json.dumps(merged_slots or {}, ensure_ascii=False)
+    hist = ""
+    if history_snippets:
+        hist = "\n".join(f"- {h}" for h in history_snippets[-4:])
+    system = (
+        "你是最终查询改写器。根据意图与已合并槽位，把用户当前话改写成一句完整、自洽、适合检索/路由的中文查询。\n"
+        "规则：\n"
+        "1. 必须体现 intent 与 merged_slots 中的有效信息；intent_shift 后不要带回已 drop 的旧槽\n"
+        "2. 不要回答问题；不要发明未见约束\n"
+        f"3. 下列 token 必须保留：{keep}\n"
+        '4. 只输出 JSON：{"rewritten_query":"..."}\n'
+    )
+    user_parts = [
+        f"intent: {intent}",
+        f"merged_slots: {slots_json}",
+        f"当前问题：{cleaned}",
+    ]
+    if hist:
+        user_parts.append(f"最近对话：\n{hist}")
+    try:
+        llm = ChatOpenAI(
+            api_key=settings.llm_api_key,
+            base_url=settings.llm_base_url,
+            model=settings.llm_model,
+            temperature=0,
+        )
+        resp = llm.invoke(
+            [SystemMessage(content=system), HumanMessage(content="\n".join(user_parts))]
+        )
+        raw = (getattr(resp, "content", None) or "").strip()
+        if raw.startswith("```"):
+            raw = re.sub(r"^```(?:json)?\s*", "", raw)
+            raw = re.sub(r"\s*```$", "", raw)
+        data = json.loads(raw)
+        out = str(data.get("rewritten_query") or "").strip()
+        if not out:
+            return None
+        for tok in keep_tokens:
+            if tok and tok not in out:
+                out = f"{out} {tok}".strip()
+        return out
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[query改写] 终改写 LLM 失败（fail-open）: %s", exc)
+        return None
+
+
 def prepare_query(
     message: str,
     *,

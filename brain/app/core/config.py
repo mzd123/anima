@@ -81,6 +81,10 @@ class Settings(BaseSettings):
     skill_router_enabled: bool = True
     # true：模型判定主路径；false / 无 Key：回退规则结果
     skill_router_llm: bool = True
+    # 新编排：轻改写 → 粗分竖线 → 细意图/转移 → 终改写；失败 fail-open 回旧路由
+    intent_pipeline_enabled: bool = True
+    # 终改写 LLM（意图后）；false 时用槽位启发式拼接
+    intent_final_rewrite_llm: bool = True
     # 混合竖线：按任务 DAG 真执行 + 结果融合
     dag_executor_enabled: bool = True
     dag_fusion_enabled: bool = True
