@@ -4,7 +4,7 @@
 
 ## 1. 项目概述
 
-Dawn 是一个智能问答 Agent 单体仓库（拟人隐喻）：
+Anima 是一个智能问答 Agent 单体仓库（拟人隐喻）：
 
 - **brain**：大脑 — Python 3.11 + FastAPI + LangChain，对话编排 / LLM / 工具 / 知识注入
 - **limbs**：手脚 — Spring Boot 3 + Spring AI MCP，对外暴露工具；售卖等经 Dubbo 调 **reality**
@@ -17,7 +17,7 @@ Dawn 是一个智能问答 Agent 单体仓库（拟人隐喻）：
 | 命令 | 说明 |
 |------|------|
 | `make setup` | 初始化各端依赖 |
-| `make run-mysql` | 启动 MySQL 8.0 并建 dawn 库表 |
+| `make run-mysql` | 启动 MySQL 8.0 并建 anima 库表 |
 | `make run-nacos` | 启动 Nacos (:8848) |
 | `make run-reality` | 启动 reality Dubbo Provider (:8082 / :20880) |
 | `make run-brain` | 启动大脑 (:8000) |

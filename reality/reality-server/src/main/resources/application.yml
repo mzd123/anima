@@ -5,9 +5,9 @@ spring:
   application:
     name: reality
   datasource:
-    url: jdbc:mysql://127.0.0.1:3306/dawn?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
-    username: dawn
-    password: dawn123
+    url: jdbc:mysql://127.0.0.1:3306/anima?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: anima
+    password: anima123
     driver-class-name: com.mysql.cj.jdbc.Driver
 
 mybatis:
@@ -25,7 +25,7 @@ dubbo:
   registry:
     address: nacos://127.0.0.1:8848
   scan:
-    base-packages: com.dawn.reality.service
+    base-packages: com.anima.reality.service
 
 management:
   endpoints:
@@ -35,5 +35,5 @@ management:
 
 logging:
   level:
-    com.dawn.reality: INFO
+    com.anima.reality: INFO
     org.apache.dubbo: INFO

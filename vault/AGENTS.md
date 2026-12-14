@@ -11,7 +11,7 @@ make run-vault
 ```
 
 配置：本目录 `.env`（git 忽略，与 brain 同模式）；`start-vault.sh` 启动前 `source .env`。  
-鉴权：请求头 `X-Vault-Token: <VAULT_ADMIN_TOKEN>`（默认 `dawn-vault-dev`）。
+鉴权：请求头 `X-Vault-Token: <VAULT_ADMIN_TOKEN>`（默认 `anima-vault-dev`）。
 
 业务日志（logback，与 limbs 同模式）：`vault/logs/vault.log`  
 Tomcat access：`vault/logs/vault-access.*.log`

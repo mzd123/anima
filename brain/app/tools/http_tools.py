@@ -2,7 +2,7 @@
 
 @tool("名字") 把函数注册成 LangChain StructuredTool：
   - name / docstring 进入工具描述，供 ReAct 模型选型
-  - Agent 通过 tool.invoke({...}) 调用；进出日志由 DawnIOCallback 统一打
+  - Agent 通过 tool.invoke({...}) 调用；进出日志由 AnimaIOCallback 统一打
 
 基址见 .env 的 HTTP_TOOL_BASE_URL（默认 httpbin）。
 """

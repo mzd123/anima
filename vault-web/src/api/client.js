@@ -1,7 +1,7 @@
 const TOKEN_KEY = 'vault_admin_token'
 
 export function getToken() {
-  return localStorage.getItem(TOKEN_KEY) || 'dawn-vault-dev'
+  return localStorage.getItem(TOKEN_KEY) || 'anima-vault-dev'
 }
 
 export function setToken(token) {

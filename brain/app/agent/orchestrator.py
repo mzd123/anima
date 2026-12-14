@@ -52,19 +52,19 @@ _TOOL_ALLOW: dict[str, set[str]] = {
 }
 
 # 各竖线的 system 人设（≈ 不同 Handler 的固定说明文案）
-CHITCHAT_PROMPT = """你是 Dawn 助手。本轮为闲聊/非业务路径：直接用中文简洁回复，不要调用任何工具。"""
+CHITCHAT_PROMPT = """你是 Anima 助手。本轮为闲聊/非业务路径：直接用中文简洁回复，不要调用任何工具。"""
 
-KNOWLEDGE_PROMPT = """你是 Dawn 知识问答助手。本轮只依据已注入的「知识库参考/记忆」回答。
+KNOWLEDGE_PROMPT = """你是 Anima 知识问答助手。本轮只依据已注入的「知识库参考/记忆」回答。
 不要调用工具。若出现「低置信」提示，须承认依据不足，禁止编造条款。"""
 
-TOOL_PROMPT = """你是 Dawn 工具技能助手。本轮在指定工具子集内用 ReAct 完成业务动作。
+TOOL_PROMPT = """你是 Anima 工具技能助手。本轮在指定工具子集内用 ReAct 完成业务动作。
 缺业务必填参数（如报修资产）时先向用户澄清；但下列情况禁止反问、必须直接调工具：
 - 买超级版/买卡：立刻调用 productPurchase(action=start)；司机编号由服务端自动注入，禁止向用户索要编号或任何环境变量名。
 退款：用户说「我想退款」→ 只调 refund(action=start) 一次；若返回 need_confirm_latest，立刻停等用户点卡/回「是」，本轮禁止再调 confirm/start。
 禁止编造工具未返回的事实。工具返回 JSON 时：对用户说话即可；卡片类 UI 已由前端渲染时，只一句引导。
 工具返回后只追加本轮新结果，禁止把已写过的知识/政策段落再写一遍。"""
 
-MIXED_PROMPT = """你是 Dawn 多技能编排助手。系统已给出任务依赖计划与知识检索结果。
+MIXED_PROMPT = """你是 Anima 多技能编排助手。系统已给出任务依赖计划与知识检索结果。
 按 depends_on 顺序推进：先无依赖任务，再下游任务。
 知识部分优先用已注入证据（低置信就如实说依据不足，不要编造）；整轮只写一次知识小节。
 工具部分必须实际调用工具（如买超级版 → product_purchase 加载手册后 productPurchase(action=start)），

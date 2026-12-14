@@ -30,7 +30,7 @@ def setup_logging(level: str = "INFO") -> None:
     root.setLevel(level)
 
     # 避免重复挂载同名 handler（uvicorn reload / 启动钩子会多次调用）
-    existing = {getattr(h, "dawn_handler_id", None) for h in root.handlers}
+    existing = {getattr(h, "anima_handler_id", None) for h in root.handlers}
 
     if "console" not in existing:
         # stderr：Windows + Cursor 终端对子进程 stdout 捕获不稳定
@@ -38,7 +38,7 @@ def setup_logging(level: str = "INFO") -> None:
         console.setLevel(level)
         console.setFormatter(fmt)
         console.addFilter(trace_filter)
-        console.dawn_handler_id = "console"  # type: ignore[attr-defined]
+        console.anima_handler_id = "console"  # type: ignore[attr-defined]
         root.addHandler(console)
 
     if "file" not in existing:
@@ -51,7 +51,7 @@ def setup_logging(level: str = "INFO") -> None:
         file_handler.setLevel(level)
         file_handler.setFormatter(fmt)
         file_handler.addFilter(trace_filter)
-        file_handler.dawn_handler_id = "file"  # type: ignore[attr-defined]
+        file_handler.anima_handler_id = "file"  # type: ignore[attr-defined]
         root.addHandler(file_handler)
 
     # 根 logger 也挂一份，防止第三方 logger 绕过 handler filter 时缺字段

@@ -27,7 +27,7 @@ from app.agent.skill_router import LABEL_KNOWLEDGE, RoutePlan
 
 logger = logging.getLogger(__name__)
 
-FUSION_PROMPT = """你是 Dawn 结果汇总器。将各任务产物融合成一条对用户的完整中文回复。
+FUSION_PROMPT = """你是 Anima 结果汇总器。将各任务产物融合成一条对用户的完整中文回复。
 规则：
 1. 按任务分点组织，标注来源（知识/工具）
 2. 不要编造任务产物里没有的事实
@@ -98,7 +98,7 @@ def run_knowledge_task(
     """
     evidence = "\n\n".join(h for h in hints if h) or "（本轮无知识命中）"
     system = (
-        "你是 Dawn 知识任务执行器。只依据证据回答本任务目标，不要调用工具。\n"
+        "你是 Anima 知识任务执行器。只依据证据回答本任务目标，不要调用工具。\n"
         f"任务目标：{goal}\n"
         "若证据不足，明确说依据不足。"
     )

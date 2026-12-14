@@ -2,7 +2,7 @@
 百炼「文档知识库」客户端（HTTP）。
 
 Java 对照：
-  ≈ com.dawn.vault.bailian.BailianKbClient
+  ≈ com.anima.vault.bailian.BailianKbClient
   ≈ 无状态 @Component / 静态工具类，内部用 RestClient 打远端。
 
 生命周期：

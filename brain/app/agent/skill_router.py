@@ -263,7 +263,7 @@ def _llm_decide(text: str, signals: RuleSignals) -> RoutePlan | None:
             temperature=0,
         )
         system = (
-            "你是 Dawn 技能路由器，负责把用户话分到技能标签（可多选）。\n"
+            "你是 Anima 技能路由器，负责把用户话分到技能标签（可多选）。\n"
             "可选标签：\n"
             f"- {LABEL_CHITCHAT}：寒暄、闲聊、夸奖、情绪倾诉，不需要查政策也不需要调业务工具\n"
             f"- {LABEL_KNOWLEDGE}：问政策/规则/流程/手册/入口/资格等，需要知识库\n"

@@ -18,7 +18,7 @@ set -a
 source ./.env
 set +a
 
-export VAULT_ADMIN_TOKEN="${VAULT_ADMIN_TOKEN:-dawn-vault-dev}"
+export VAULT_ADMIN_TOKEN="${VAULT_ADMIN_TOKEN:-anima-vault-dev}"
 
 # Spring Boot 3 needs JDK 17+
 if [[ -z "${JAVA_HOME:-}" ]] || ! "$JAVA_HOME/bin/java" -version 2>&1 | grep -Eq '"1[7-9]\.|"2[0-9]\.'; then

@@ -1,7 +1,7 @@
 """
 外部集成包（百炼知识库 / 记忆库等）。
 
-≈ Java package com.dawn.brain.integrations
+≈ Java package com.anima.brain.integrations
 
 本目录下的模块都是「懒调用」：
   - import 时只加载函数定义，不发 HTTP

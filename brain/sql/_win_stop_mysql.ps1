@@ -1,4 +1,4 @@
-﻿$log = "E:\workspace\dawn\brain\sql\_mysql_stop.log"
+$log = Join-Path $PSScriptRoot '_mysql_stop.log'
 "$(Get-Date -Format o) stopping MySQL80" | Out-File $log -Encoding utf8
 try {
   Stop-Service MySQL80 -Force -ErrorAction Stop

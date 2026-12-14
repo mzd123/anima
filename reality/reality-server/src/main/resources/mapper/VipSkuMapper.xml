@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.dawn.reality.mapper.VipSkuMapper">
+<mapper namespace="com.anima.reality.mapper.VipSkuMapper">
 
-  <select id="listOnSale" resultType="com.dawn.reality.repo.model.VipSkuRow">
+  <select id="listOnSale" resultType="com.anima.reality.repo.model.VipSkuRow">
     SELECT sku_id, spu_no, spu_type, name, card_type,
            selling_price, crossed_price, min_add_income, apply_order_token,
            first_buy_flag, stock_quantity, corner_mark, equities_json
@@ -12,7 +12,7 @@
      ORDER BY sort_order ASC, card_type ASC
   </select>
 
-  <select id="findOnSaleById" resultType="com.dawn.reality.repo.model.VipSkuRow">
+  <select id="findOnSaleById" resultType="com.anima.reality.repo.model.VipSkuRow">
     SELECT sku_id, spu_no, spu_type, name, card_type,
            selling_price, crossed_price, min_add_income, apply_order_token,
            first_buy_flag, stock_quantity, corner_mark, equities_json

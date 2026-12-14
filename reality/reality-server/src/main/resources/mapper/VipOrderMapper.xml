@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.dawn.reality.mapper.VipOrderMapper">
+<mapper namespace="com.anima.reality.mapper.VipOrderMapper">
 
   <insert id="insertCreated">
     INSERT INTO vip_order (
@@ -13,7 +13,7 @@
     )
   </insert>
 
-  <select id="findById" resultType="com.dawn.reality.repo.model.VipOrderRow">
+  <select id="findById" resultType="com.anima.reality.repo.model.VipOrderRow">
     SELECT order_id, driver_no, sku_id, spu_no, name, card_type, price, status, card_no
       FROM vip_order
      WHERE order_id = #{orderId}

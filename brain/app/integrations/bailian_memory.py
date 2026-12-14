@@ -2,7 +2,7 @@
 百炼「原生记忆库」客户端（HTTP）：search / add / delete。
 
 Java 对照：
-  ≈ com.dawn.vault.bailian.BailianMemoryClient
+  ≈ com.anima.vault.bailian.BailianMemoryClient
   ≈ 无状态 @Component + RestClient
 
 和「文档知识库」怎么区分（一定要分清）：
@@ -88,12 +88,12 @@ def to_bailian_user_id(userid: str) -> str:
     规范化百炼记忆隔离键。
 
     正式传 user.userid（UUID，36 字符，已满足官方 4~64）。
-    若误传过短字符串，加 dawn_ 兜底避免 400。
+    若误传过短字符串，加 anima_ 兜底避免 400。
     """
     raw = (userid or "").strip()
     if len(raw) >= 4:
         return raw
-    return f"dawn_{raw}"
+    return f"anima_{raw}"
 
 
 def search(

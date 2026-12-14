@@ -1,10 +1,11 @@
 $ErrorActionPreference = "Continue"
-$logFile = "E:\workspace\dawn\brain\sql\_win_bootstrap.log"
-$initFile = "E:\workspace\dawn\brain\sql\_win_bootstrap.sql"
-$schema = "E:\workspace\dawn\brain\sql\schema.sql"
-$migrateKb = "E:\workspace\dawn\brain\sql\migrate_kb_meta.sql"
-$migrateUserid = "E:\workspace\dawn\brain\sql\migrate_user_userid.sql"
-$migrateIdentity = "E:\workspace\dawn\brain\sql\migrate_userid_as_identity.sql"
+$sqlDir = $PSScriptRoot
+$logFile = Join-Path $sqlDir "_win_bootstrap.log"
+$initFile = Join-Path $sqlDir "_win_bootstrap.sql"
+$schema = Join-Path $sqlDir "schema.sql"
+$migrateKb = Join-Path $sqlDir "migrate_kb_meta.sql"
+$migrateUserid = Join-Path $sqlDir "migrate_user_userid.sql"
+$migrateIdentity = Join-Path $sqlDir "migrate_userid_as_identity.sql"
 $mysql = "C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe"
 $mysqld = "C:\Program Files\MySQL\MySQL Server 8.0\bin\mysqld.exe"
 $datadir = "C:\ProgramData\MySQL\MySQL Server 8.0\Data"
@@ -18,15 +19,15 @@ Log "begin v2"
 # Ensure init SQL exists
 @"
 ALTER USER 'root'@'localhost' IDENTIFIED BY 'root';
-CREATE DATABASE IF NOT EXISTS dawn
+CREATE DATABASE IF NOT EXISTS anima
   DEFAULT CHARACTER SET utf8mb4
   DEFAULT COLLATE utf8mb4_general_ci;
-CREATE USER IF NOT EXISTS 'dawn'@'%' IDENTIFIED BY 'dawn123';
-CREATE USER IF NOT EXISTS 'dawn'@'localhost' IDENTIFIED BY 'dawn123';
-ALTER USER 'dawn'@'%' IDENTIFIED BY 'dawn123';
-ALTER USER 'dawn'@'localhost' IDENTIFIED BY 'dawn123';
-GRANT ALL PRIVILEGES ON dawn.* TO 'dawn'@'%';
-GRANT ALL PRIVILEGES ON dawn.* TO 'dawn'@'localhost';
+CREATE USER IF NOT EXISTS 'anima'@'%' IDENTIFIED BY 'anima123';
+CREATE USER IF NOT EXISTS 'anima'@'localhost' IDENTIFIED BY 'anima123';
+ALTER USER 'anima'@'%' IDENTIFIED BY 'anima123';
+ALTER USER 'anima'@'localhost' IDENTIFIED BY 'anima123';
+GRANT ALL PRIVILEGES ON anima.* TO 'anima'@'%';
+GRANT ALL PRIVILEGES ON anima.* TO 'anima'@'localhost';
 FLUSH PRIVILEGES;
 "@ | Set-Content -Path $initFile -Encoding ASCII
 
@@ -45,7 +46,7 @@ $p = Start-Process -FilePath $mysqld -ArgumentList @(
   "--datadir=`"$datadir`"",
   "--init-file=`"$initFile`"",
   "--console"
-) -PassThru -WindowStyle Hidden -RedirectStandardError "E:\workspace\dawn\brain\sql\_mysqld_err.log" -RedirectStandardOutput "E:\workspace\dawn\brain\sql\_mysqld_out.log"
+) -PassThru -WindowStyle Hidden -RedirectStandardError (Join-Path $sqlDir "_mysqld_err.log") -RedirectStandardOutput (Join-Path $sqlDir "_mysqld_out.log")
 Log ("mysqld pid=" + $p.Id)
 
 # Wait until init file is consumed (mysqld renames/empties) or timeout
@@ -78,8 +79,9 @@ while ((Get-Date) -lt $svcDeadline) {
 }
 if ((Get-Service MySQL80).Status -ne "Running") {
   Log "ERROR: service still not running"
-  if (Test-Path "E:\workspace\dawn\brain\sql\_mysqld_err.log") {
-    Get-Content "E:\workspace\dawn\brain\sql\_mysqld_err.log" -Tail 40 | ForEach-Object { Log $_ }
+  $errLog = Join-Path $sqlDir "_mysqld_err.log"
+  if (Test-Path $errLog) {
+    Get-Content $errLog -Tail 40 | ForEach-Object { Log $_ }
   }
   exit 1
 }
@@ -94,13 +96,13 @@ if ($probe -notmatch "ROOT_OK") {
 }
 
 Log "apply schema"
-& $mysql -h 127.0.0.1 -udawn -pdawn123 --protocol=tcp dawn -e "SELECT 1" 2>&1 | Out-String | ForEach-Object { Log $_ }
-Get-Content $schema -Raw | & $mysql -h 127.0.0.1 -udawn -pdawn123 --protocol=tcp 2>&1 | Out-String | ForEach-Object { Log $_ }
-if (Test-Path $migrateKb) { Get-Content $migrateKb -Raw | & $mysql -h 127.0.0.1 -udawn -pdawn123 --protocol=tcp 2>&1 | Out-Null }
-if (Test-Path $migrateUserid) { Get-Content $migrateUserid -Raw | & $mysql -h 127.0.0.1 -udawn -pdawn123 --protocol=tcp 2>&1 | Out-Null }
-if (Test-Path $migrateIdentity) { Get-Content $migrateIdentity -Raw | & $mysql -h 127.0.0.1 -udawn -pdawn123 --protocol=tcp 2>&1 | Out-Null }
+& $mysql -h 127.0.0.1 -uanima -panima123 --protocol=tcp anima -e "SELECT 1" 2>&1 | Out-String | ForEach-Object { Log $_ }
+Get-Content $schema -Raw | & $mysql -h 127.0.0.1 -uanima -panima123 --protocol=tcp 2>&1 | Out-String | ForEach-Object { Log $_ }
+if (Test-Path $migrateKb) { Get-Content $migrateKb -Raw | & $mysql -h 127.0.0.1 -uanima -panima123 --protocol=tcp 2>&1 | Out-Null }
+if (Test-Path $migrateUserid) { Get-Content $migrateUserid -Raw | & $mysql -h 127.0.0.1 -uanima -panima123 --protocol=tcp 2>&1 | Out-Null }
+if (Test-Path $migrateIdentity) { Get-Content $migrateIdentity -Raw | & $mysql -h 127.0.0.1 -uanima -panima123 --protocol=tcp 2>&1 | Out-Null }
 
-$tables = & $mysql -h 127.0.0.1 -udawn -pdawn123 --protocol=tcp -e "SHOW TABLES FROM dawn;" 2>&1 | Out-String
+$tables = & $mysql -h 127.0.0.1 -uanima -panima123 --protocol=tcp -e "SHOW TABLES FROM anima;" 2>&1 | Out-String
 Log $tables
 Log "DONE"
 exit 0

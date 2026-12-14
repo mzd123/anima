@@ -1,3 +1,3 @@
-schema: dawn-openspec/v1
-project: dawn
-description: Spec-driven constraints for the Dawn Q&A agent monorepo
+schema: anima-openspec/v1
+project: anima
+description: Spec-driven constraints for the Anima Q&A agent monorepo

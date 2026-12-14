@@ -1,7 +1,7 @@
 <template>
   <div v-if="!authed" class="login-page">
     <div class="login-card">
-      <div class="brand">Dawn</div>
+      <div class="brand">Anima</div>
       <div class="sub">登录后开始对话</div>
       <form class="login-form" @submit.prevent="doLogin">
         <label>
@@ -32,7 +32,7 @@
   <div v-else class="shell">
     <aside class="sidebar">
       <div class="sidebar-head">
-        <div class="brand">Dawn</div>
+        <div class="brand">Anima</div>
         <button type="button" class="new-chat" @click="startNewChat">新对话</button>
       </div>
       <div class="sidebar-label">近 7 天</div>

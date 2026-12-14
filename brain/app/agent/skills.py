@@ -132,14 +132,14 @@ def _run(label: str, tools: list[BaseTool], system_prompt: str, user: str) -> li
     """起一个独立 agent。消息列表只有这一次的 system 和 user，不带 chat 历史。"""
     from langchain_core.runnables.config import var_child_runnable_config
 
-    from app.agent.callbacks import DawnIOCallback
+    from app.agent.callbacks import AnimaIOCallback
 
     logger.info("agent start | %s", label)
     agent = create_agent(model=_llm(), tools=tools or None, system_prompt=system_prompt)
     # 切断父级 callbacks 继承：否则外层 chat + 父 agent + 子 agent 会叠成 3 份日志
     isolated = {
         "recursion_limit": 12,
-        "callbacks": [DawnIOCallback(bubble_actions=True)],
+        "callbacks": [AnimaIOCallback(bubble_actions=True)],
         "tags": [],
         "metadata": {},
     }

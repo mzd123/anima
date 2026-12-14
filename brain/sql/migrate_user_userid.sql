@@ -1,9 +1,9 @@
 -- 已有库升级：user.userid（UUID，供百炼记忆库隔离）
-USE dawn;
+USE anima;
 
 SET @col_exists := (
   SELECT COUNT(*) FROM information_schema.COLUMNS
-  WHERE TABLE_SCHEMA = 'dawn' AND TABLE_NAME = 'user' AND COLUMN_NAME = 'userid'
+  WHERE TABLE_SCHEMA = 'anima' AND TABLE_NAME = 'user' AND COLUMN_NAME = 'userid'
 );
 
 SET @sql := IF(
@@ -21,7 +21,7 @@ ALTER TABLE user MODIFY COLUMN userid VARCHAR(36) NOT NULL COMMENT '对外用户
 
 SET @uk_exists := (
   SELECT COUNT(*) FROM information_schema.STATISTICS
-  WHERE TABLE_SCHEMA = 'dawn' AND TABLE_NAME = 'user' AND INDEX_NAME = 'uk_userid'
+  WHERE TABLE_SCHEMA = 'anima' AND TABLE_NAME = 'user' AND INDEX_NAME = 'uk_userid'
 );
 SET @sql := IF(
   @uk_exists = 0,

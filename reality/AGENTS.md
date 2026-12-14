@@ -13,7 +13,7 @@ reality/
 
 - 应用名：`reality`
 - 注册中心：Nacos（不用 ZooKeeper）
-- 数据：MySQL `dawn` + MyBatis（`vip_sku` / `vip_order` / `vip_driver_active`）
+- 数据：MySQL `anima` + MyBatis（`vip_sku` / `vip_order` / `vip_driver_active`）
 - 当前能力：超级版 `SuperVipService`（预估 / 下单 / 支付），出参为 DTO
 
 ## 运行

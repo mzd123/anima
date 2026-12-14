@@ -110,7 +110,7 @@ onMounted(() => {
   <div class="layout">
     <aside class="side">
       <h1 class="brand">Vault</h1>
-      <p>Dawn 知识 / 记忆运营台</p>
+      <p>Anima 知识 / 记忆运营台</p>
       <nav class="nav">
         <button :class="{ active: tab === 'docs' }" @click="tab = 'docs'">知识库文档</button>
         <button :class="{ active: tab === 'kb' }" @click="tab = 'kb'">知识试检索</button>

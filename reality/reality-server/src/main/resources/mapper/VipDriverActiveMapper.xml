@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.dawn.reality.mapper.VipDriverActiveMapper">
+<mapper namespace="com.anima.reality.mapper.VipDriverActiveMapper">
 
-  <select id="findActive" resultType="com.dawn.reality.repo.model.VipActiveRow">
+  <select id="findActive" resultType="com.anima.reality.repo.model.VipActiveRow">
     SELECT card_type, card_no, expire_time, min_add_income, max_add_income, total_income
       FROM vip_driver_active
      WHERE driver_no = #{driverNo} AND expire_time > NOW()

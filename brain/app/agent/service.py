@@ -31,7 +31,7 @@ from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
-from app.agent.callbacks import DawnIOCallback
+from app.agent.callbacks import AnimaIOCallback
 from app.core.config import settings
 from app.db import mysql as chat_db
 from app.db.mysql import ChatTurnRecord
@@ -43,7 +43,7 @@ logger = logging.getLogger("brain.agent")
 # 角色设定：create_agent 的 system_prompt 会自动插到消息列表最前
 # （ReAct 路径不必再手动塞 SystemMessage；Mock 直连路径仍手动塞）
 # 默认全量图兜底提示（请求主路径已改用 orchestrator 分竖线 prompt）
-SYSTEM_PROMPT = """你是 Dawn 大脑（brain）助手。默认简洁中文。
+SYSTEM_PROMPT = """你是 Anima 大脑（brain）助手。默认简洁中文。
 工具缺参先澄清；禁止编造工具未返回的事实。
 一次只推进一个状态机技能（退款/报修/买卡）。
 对用户可见回复使用 Markdown（标题、列表、加粗、代码块等），便于前端排版；短答复可不用。
@@ -57,7 +57,7 @@ def _run_config() -> dict[str, Any]:
     """每次 invoke/astream 带上的运行配置：步数上限 + IO 回调。"""
     return {
         "recursion_limit": REACT_RECURSION_LIMIT,
-        "callbacks": [DawnIOCallback()],
+        "callbacks": [AnimaIOCallback()],
     }
 
 
@@ -98,7 +98,7 @@ def _patch_dashscope_reasoning_content() -> None:
     """LangChain ChatOpenAI 默认丢弃百炼的 reasoning_content，补进 additional_kwargs。"""
     from langchain_openai.chat_models import base as oai_base
 
-    if getattr(oai_base, "_dawn_reasoning_patched", False):
+    if getattr(oai_base, "_anima_reasoning_patched", False):
         return
     orig = oai_base._convert_delta_to_message_chunk
 
@@ -112,7 +112,7 @@ def _patch_dashscope_reasoning_content() -> None:
         return chunk
 
     oai_base._convert_delta_to_message_chunk = _patched  # type: ignore[assignment]
-    oai_base._dawn_reasoning_patched = True  # type: ignore[attr-defined]
+    oai_base._anima_reasoning_patched = True  # type: ignore[attr-defined]
 
 
 def _chunk_reasoning(chunk: Any) -> str:
@@ -296,7 +296,7 @@ def _chunk_text(chunk: Any) -> str:
     return ""
 
 
-class DawnAgent:
+class AnimaAgent:
     """持有 LLM + 工具表 + ReAct 图，负责一轮对话的编排与落库。"""
 
     def __init__(self) -> None:
@@ -663,17 +663,17 @@ class DawnAgent:
 
 
 # 进程内单例：避免每次请求重新拉 MCP 工具、重建图
-_agent: DawnAgent | None = None
+_agent: AnimaAgent | None = None
 
 
-def get_agent() -> DawnAgent:
+def get_agent() -> AnimaAgent:
     """懒加载 Agent。
 
     启动时 limbs 可能还没起来 → 首次对话会再试一次 MCP 热加载并 rebuild_graph。
     """
     global _agent
     if _agent is None:
-        _agent = DawnAgent()
+        _agent = AnimaAgent()
     elif not any(n.startswith("mcp_") for n in _agent._tool_map):
         try:
             mcp_tools = load_mcp_tools()
@@ -719,7 +719,7 @@ def _resolve_card_bypass(
 
 async def _stream_card_bypass_turn(
     *,
-    agent: DawnAgent,
+    agent: AnimaAgent,
     sid: str,
     turn_id: str,
     userid: str,
@@ -800,7 +800,7 @@ async def astream_chat(
 
     Java 对照：
       AsyncIterator[dict]  ≈  Flux<ChatEvent> / Iterator<Event>
-      DawnAgent            ≈  进程内单例 Facade（持有 LLM + 工具图）
+      AnimaAgent            ≈  进程内单例 Facade（持有 LLM + 工具图）
       session_id           ≈  会话号（空则开新会话；校验归属后复用）
       turn_id              ≈  本轮业务流水号（落库 user/assistant 共用）
       client_event         ≈  前端点卡命令（见 _resolve_card_bypass 的 kind 枚举）

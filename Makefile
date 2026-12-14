@@ -3,7 +3,7 @@
 ROOT := $(shell pwd)
 
 help:
-	@echo "Dawn targets: setup | run-mysql | run-nacos | run-reality | run-brain | run-limbs | run-senses | run-vault | run-vault-web | lint | test | verify"
+	@echo "Anima targets: setup | run-mysql | run-nacos | run-reality | run-brain | run-limbs | run-senses | run-vault | run-vault-web | lint | test | verify"
 
 setup:
 	@bash harness/scripts/setup-env.sh

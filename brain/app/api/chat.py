@@ -5,12 +5,12 @@
     → TraceIdMiddleware（绑 X-Trace-Id，类 MDC）
     → Depends(get_current_user)（类 Interceptor / 鉴权 Filter）
     → 本文件路由
-    → DawnAgent / astream_chat（ReAct 编排）
+    → AnimaAgent / astream_chat（ReAct 编排）
     → 可选工具 HTTP / MCP(limbs)
     → SSE 推回前端
 
 前端主路径是 POST /api/chat/stream（流式）；/api/chat 为同步整段返回。
-日志：鉴权在 deps，LLM/工具在 DawnIOCallback，本文件尽量安静。
+日志：鉴权在 deps，LLM/工具在 AnimaIOCallback，本文件尽量安静。
 """
 
 from __future__ import annotations

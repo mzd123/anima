@@ -1,6 +1,6 @@
 # Harness Engineering
 
-Dawn 的 harness 是面向 AI Agent 协作的轻量质量约束：前馈（规范注入）+ 反馈（脚本检查）。
+Anima 的 harness 是面向 AI Agent 协作的轻量质量约束：前馈（规范注入）+ 反馈（脚本检查）。
 
 ## 组成
 

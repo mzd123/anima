@@ -1,5 +1,5 @@
--- Reality 超级版域表（共用 dawn 库）
-USE dawn;
+-- Reality 超级版域表（共用 anima 库）
+USE anima;
 
 CREATE TABLE IF NOT EXISTS vip_sku (
   sku_id            VARCHAR(64)     NOT NULL COMMENT 'SKU 业务主键',

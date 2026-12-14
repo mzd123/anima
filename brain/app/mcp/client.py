@@ -15,7 +15,7 @@ brain 侧名字加前缀 mcp_，避免和本地 skill 重名：
 ========================================================================
 谁在什么时候调用本文件？
 ========================================================================
-① Agent 首次 new（DawnAgent.__init__ → collect_tools → load_mcp_tools）
+① Agent 首次 new（AnimaAgent.__init__ → collect_tools → load_mcp_tools）
    tools/list → 包装成 StructuredTool，塞进 create_agent 的 tools 菜单。
 
 ② 用户对话中，外层模型发出 tool_calls（例如要调 mcp_searchKnowledge）
@@ -74,7 +74,7 @@ _ASYNC_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="mcp-http")
 class SearchKnowledgeArgs(BaseModel):
     """mcp_searchKnowledge 的入参；description 会出现在工具 schema 里供模型阅读。"""
 
-    query: str = Field(description="用户查询文本 / 关键词，如 dawn、mcp、sse")
+    query: str = Field(description="用户查询文本 / 关键词，如 anima、mcp、sse")
 
 
 class EchoTimeArgs(BaseModel):

@@ -1,9 +1,9 @@
--- Dawn schema (MySQL 8.0)
-CREATE DATABASE IF NOT EXISTS dawn
+-- Anima schema (MySQL 8.0)
+CREATE DATABASE IF NOT EXISTS anima
   DEFAULT CHARACTER SET utf8mb4
   DEFAULT COLLATE utf8mb4_general_ci;
 
-USE dawn;
+USE anima;
 
 CREATE TABLE IF NOT EXISTS user (
   id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '内部主键',

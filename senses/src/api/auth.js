@@ -5,9 +5,26 @@
  * - 每次请求：authHeaders() 加 Authorization: Bearer ...
  * - 过期/401：clearAuth() 并回登录页
  */
-const TOKEN_KEY = 'dawn_access_token'
-const USER_KEY = 'dawn_user'
-const EXPIRE_KEY = 'dawn_token_expire_at'
+const TOKEN_KEY = 'anima_access_token'
+const USER_KEY = 'anima_user'
+const EXPIRE_KEY = 'anima_token_expire_at'
+
+function migrateLegacyAuthKeys() {
+  const pairs = [
+    [TOKEN_KEY, 'dawn_access_token'],
+    [USER_KEY, 'dawn_user'],
+    [EXPIRE_KEY, 'dawn_token_expire_at'],
+  ]
+  for (const [next, prev] of pairs) {
+    if (!localStorage.getItem(next)) {
+      const old = localStorage.getItem(prev)
+      if (old) localStorage.setItem(next, old)
+    }
+    localStorage.removeItem(prev)
+  }
+}
+
+migrateLegacyAuthKeys()
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY) || ''
@@ -42,6 +59,9 @@ export function clearAuth() {
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(USER_KEY)
   localStorage.removeItem(EXPIRE_KEY)
+  localStorage.removeItem('dawn_access_token')
+  localStorage.removeItem('dawn_user')
+  localStorage.removeItem('dawn_token_expire_at')
 }
 
 /** 合并业务 Header，并自动附带 Bearer + 本请求 TraceId（串联 brain/limbs 日志） */

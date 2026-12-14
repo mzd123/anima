@@ -3,14 +3,14 @@
 set -euo pipefail
 
 if command -v docker >/dev/null 2>&1; then
-  if docker ps --format '{{.Names}}' | grep -qx 'dawn-nacos'; then
-    echo "[nacos] already running (dawn-nacos)"
+  if docker ps --format '{{.Names}}' | grep -qx 'anima-nacos'; then
+    echo "[nacos] already running (anima-nacos)"
     exit 0
   fi
-  if docker ps -a --format '{{.Names}}' | grep -qx 'dawn-nacos'; then
-    docker start dawn-nacos
+  if docker ps -a --format '{{.Names}}' | grep -qx 'anima-nacos'; then
+    docker start anima-nacos
   else
-    docker run -d --name dawn-nacos \
+    docker run -d --name anima-nacos \
       -e MODE=standalone \
       -p 8848:8848 -p 9848:9848 \
       nacos/nacos-server:v2.5.5

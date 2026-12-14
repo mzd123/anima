@@ -46,7 +46,7 @@ def _last_human(messages: list[list[BaseMessage]] | list[BaseMessage] | None) ->
     return ""
 
 
-class DawnIOCallback(BaseCallbackHandler):
+class AnimaIOCallback(BaseCallbackHandler):
     """大模型 / 工具的进出日志。
 
     bubble_actions=True：用于 skill 内部 _run，把工具步骤写入嵌套轨迹供 SSE 展示。

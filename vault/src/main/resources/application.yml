@@ -17,9 +17,9 @@ spring:
       max-file-size: 50MB
       max-request-size: 55MB
   datasource:
-    url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:dawn}?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8
-    username: ${MYSQL_USER:dawn}
-    password: ${MYSQL_PASSWORD:dawn123}
+    url: jdbc:mysql://${MYSQL_HOST:127.0.0.1}:${MYSQL_PORT:3306}/${MYSQL_DATABASE:anima}?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=utf8
+    username: ${MYSQL_USER:anima}
+    password: ${MYSQL_PASSWORD:anima123}
     driver-class-name: com.mysql.cj.jdbc.Driver
 
 management:
@@ -29,9 +29,9 @@ management:
         include: health,info
 
 # 真实 Key 放环境变量 / 本机 .env，勿提交
-dawn:
+anima:
   vault:
-    admin-token: ${VAULT_ADMIN_TOKEN:dawn-vault-dev}
+    admin-token: ${VAULT_ADMIN_TOKEN:anima-vault-dev}
   bailian:
     workspace-id: ${BAILIAN_WORKSPACE_ID:}
     kb-api-key: ${BAILIAN_KB_API_KEY:}

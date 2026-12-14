@@ -33,9 +33,9 @@ class Settings(BaseSettings):
 
     mysql_host: str = "127.0.0.1"
     mysql_port: int = 3306
-    mysql_user: str = "dawn"
-    mysql_password: str = "dawn123"
-    mysql_database: str = "dawn"
+    mysql_user: str = "anima"
+    mysql_password: str = "anima123"
+    mysql_database: str = "anima"
     chat_context_turns: int = 10
     # 问答 session 闲置多久作废（与登录 JWT TTL 无关）
     chat_session_ttl_minutes: int = 30
@@ -45,7 +45,7 @@ class Settings(BaseSettings):
 
     # =====================================================================
     # 百炼双路配置（知识库 Key ≠ 记忆库 Key）
-    # ≈ @ConfigurationProperties(prefix = "dawn.bailian")
+    # ≈ @ConfigurationProperties(prefix = "anima.bailian")
     #
     # 启动行为：Settings() 只读本地 env，不会 HTTP 探测远端库是否存在。
     # 因此：控制台把知识库删了，brain 仍然能启动；调用时 retrieve 降级为空。

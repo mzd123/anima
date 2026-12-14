@@ -1,5 +1,5 @@
 -- 知识文档元数据（向量与切块在百炼；本表只做运营映射）
-USE dawn;
+USE anima;
 
 CREATE TABLE IF NOT EXISTS kb_document_meta (
   id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',

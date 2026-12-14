@@ -1,5 +1,5 @@
 -- 已有库升级：用户表 + chat_message.user_id
-USE dawn;
+USE anima;
 
 CREATE TABLE IF NOT EXISTS user (
   id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '用户ID',
@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS user (
 -- 若 chat_message 尚无 user_id，先加可空列再回填/约束
 SET @col_exists := (
   SELECT COUNT(*) FROM information_schema.COLUMNS
-  WHERE TABLE_SCHEMA = 'dawn' AND TABLE_NAME = 'chat_message' AND COLUMN_NAME = 'user_id'
+  WHERE TABLE_SCHEMA = 'anima' AND TABLE_NAME = 'chat_message' AND COLUMN_NAME = 'user_id'
 );
 
 SET @sql := IF(

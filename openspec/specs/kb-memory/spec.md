@@ -2,7 +2,7 @@
 
 ## Purpose
 
-为 Dawn 对话提供双路上下文：百炼**文档知识库**检索 FAQ/手册；百炼**原生记忆库**召回用户事实。运营走 `vault` / `vault-web`，浏览器与 `senses` 不直连百炼。
+为 Anima 对话提供双路上下文：百炼**文档知识库**检索 FAQ/手册；百炼**原生记忆库**召回用户事实。运营走 `vault` / `vault-web`，浏览器与 `senses` 不直连百炼。
 
 ## Requirements
 
