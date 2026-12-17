@@ -23,8 +23,6 @@ from app.agent.trace import (
     format_tool_call,
     format_tool_result,
     push_nested_action,
-    push_nested_thinking,
-    reasoning_from_chunk,
 )
 
 logger = logging.getLogger("brain.io")
@@ -56,8 +54,6 @@ class AnimaIOCallback(BaseCallbackHandler):
     def __init__(self, *, bubble_actions: bool = False) -> None:
         super().__init__()
         self.bubble_actions = bubble_actions
-        # 本轮是否已通过 stream 冒泡过 reasoning（避免 on_llm_end 再整段重推）
-        self._streamed_reasoning = False
 
     def on_chat_model_start(
         self,
@@ -67,38 +63,12 @@ class AnimaIOCallback(BaseCallbackHandler):
         run_id: UUID,
         **kwargs: Any,
     ) -> None:
-        # ReAct 多轮时，每一轮「模型思考」都会进一次这里
-        self._streamed_reasoning = False
         n = len(messages[0]) if messages and messages[0] else 0
         logger.info(
             "[LLM] → in | messages=%s | last_human=%s",
             n,
             _last_human(messages),
         )
-
-    def on_chat_model_stream(self, chunk: Any, *, run_id: UUID, **kwargs: Any) -> None:
-        # 嵌套 agent：把每轮模型的 reasoning 冒泡到端上（夹在工具步骤之间）
-        if not self.bubble_actions:
-            return
-        reason = reasoning_from_chunk(chunk)
-        if reason:
-            self._streamed_reasoning = True
-            push_nested_thinking(reason)
-
-    def on_llm_new_token(
-        self,
-        token: str,
-        *,
-        chunk: Any = None,
-        run_id: UUID,
-        **kwargs: Any,
-    ) -> None:
-        if not self.bubble_actions or chunk is None:
-            return
-        reason = reasoning_from_chunk(chunk)
-        if reason:
-            self._streamed_reasoning = True
-            push_nested_thinking(reason)
 
     def on_llm_end(self, response: LLMResult, *, run_id: UUID, **kwargs: Any) -> None:
         # 结束时：要么是 tool_calls（还要继续调工具），要么是最终 content
@@ -126,11 +96,6 @@ class AnimaIOCallback(BaseCallbackHandler):
             )
         else:
             logger.info("[LLM] ← out | content=%s", text or "(empty)")
-        # 非流式兜底：整段 reasoning 一次推进（工具轮次之间仍能看到思考）
-        if self.bubble_actions and not self._streamed_reasoning and msg is not None:
-            reason = reasoning_from_chunk(msg)
-            if reason:
-                push_nested_thinking(reason)
 
     def on_llm_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:
         logger.warning("[LLM] ← out | error=%s", error)

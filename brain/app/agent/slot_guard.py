@@ -91,7 +91,7 @@ def check_slots(
     reasons: list[str] = []
 
     logger.info(
-        "[抽槽] ▶ 开始 | labels=%s kb_low=%s | 文本=%r",
+        "[入参检查] 开始 | 技能=%s | 知识低置信=%s | 用户话=%r",
         sorted(labels),
         kb_low_confidence,
         q[:80],
@@ -138,10 +138,10 @@ def check_slots(
         reason=";".join(reasons),
     )
     logger.info(
-        "[抽槽] ◀ 结果 | present=%s missing=%s transfer=%s reason=%s",
-        result.present,
-        result.missing,
-        result.transfer_human,
-        result.reason or "-",
+        "[入参检查] 结果 | 已有=%s | 缺少=%s | 转人工=%s | 说明=%s",
+        result.present or "无",
+        result.missing or "无",
+        "是" if result.transfer_human else "否",
+        result.reason or "无",
     )
     return result

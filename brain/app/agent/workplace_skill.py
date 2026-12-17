@@ -64,6 +64,26 @@ _PENDING: dict[str, dict[str, Any]] = {}
 _ACTIONS = frozenset(
     {"start", "confirm", "list", "select", "diagnose", "execute", "cancel"}
 )
+_SLOT_LOG_SKIP = frozenset({"options", "assets", "emit_options"})
+
+
+def _slot_view(pending: dict[str, Any] | None) -> dict[str, Any]:
+    """日志用槽位视图：去掉卡片大字段，避免刷屏。"""
+    return {
+        k: v
+        for k, v in dict(pending or {}).items()
+        if k not in _SLOT_LOG_SKIP
+    }
+
+
+def _write_pending(session_id: str, data: dict[str, Any], *, reason: str) -> None:
+    """写入报修 pending，并打变更前/后槽位日志。"""
+    from app.agent.active_task_state import log_slots_change
+
+    before = _slot_view(_PENDING.get(session_id))
+    after = _slot_view(data)
+    log_slots_change(f"workplace:{reason}", before, after, session=session_id)
+    _PENDING[session_id] = data
 
 
 def consume_workplace_options_for_emit(session_id: str) -> list[dict[str, Any]]:
@@ -87,8 +107,14 @@ def workplace_owns_session(session_id: str) -> bool:
 
 def clear_pending_workplace(session_id: str) -> None:
     """清掉报修 pending（买卡流程启动时互斥调用）。"""
-    if session_id:
-        _PENDING.pop(session_id, None)
+    if not session_id:
+        return
+    from app.agent.active_task_state import log_slots_change
+
+    before = _slot_view(_PENDING.get(session_id))
+    if before:
+        log_slots_change("workplace:clear", before, {}, session=session_id)
+    _PENDING.pop(session_id, None)
 
 
 def _clear_peer_product_pending(session_id: str) -> None:
@@ -318,11 +344,15 @@ def _list_assets_for_seat(session_id: str, building: str, seat: str, user_text: 
     assets = _parse_json(raw)
     if not isinstance(assets, list) or not assets:
         # 工位下没有资产：仍记下工位，方便用户换工位或取消
-        _PENDING[session_id] = {
-            "building": building,
-            "seat": seat,
-            "original_text": user_text,
-        }
+        _write_pending(
+            session_id,
+            {
+                "building": building,
+                "seat": seat,
+                "original_text": user_text,
+            },
+            reason="empty_assets",
+        )
         return json.dumps(
             {"status": "empty_assets", "building": building, "seat": seat},
             ensure_ascii=False,
@@ -343,14 +373,18 @@ def _list_assets_for_seat(session_id: str, building: str, seat: str, user_text: 
             }
         )
 
-    _PENDING[session_id] = {
-        "building": building,
-        "seat": seat,
-        "original_text": user_text,
-        "options": options,
-        "emit_options": True,  # 标记：本轮结束要推卡片
-        "assets": assets,  # select 时本地匹配，少打一次 getSeatAsset
-    }
+    _write_pending(
+        session_id,
+        {
+            "building": building,
+            "seat": seat,
+            "original_text": user_text,
+            "options": options,
+            "emit_options": True,  # 标记：本轮结束要推卡片
+            "assets": assets,  # select 时本地匹配，少打一次 getSeatAsset
+        },
+        reason="list_assets",
+    )
     _clear_peer_product_pending(session_id)
     return json.dumps(
         {
@@ -394,7 +428,7 @@ def run_workplace_repair(
     # ---------- cancel：清状态，结束报修 ----------
     if act == "cancel":
         if sid:
-            _PENDING.pop(sid, None)
+            clear_pending_workplace(sid)
         return {"answer": json.dumps({"status": "cancelled"}, ensure_ascii=False)}
 
     # ---------- list：用户不要默认工位 → 附近工位卡片 ----------
@@ -418,12 +452,16 @@ def run_workplace_repair(
                             "summary": s.get("summary") or f"{s.get('building')} {s.get('seat')}",
                         }
                     )
-        _PENDING[sid] = {
-            "original_text": user_text,
-            "options": options,
-            "emit_options": True,
-            "mode": "pick_seat",  # select 时据此判断「选的是工位不是资产」
-        }
+        _write_pending(
+            sid,
+            {
+                "original_text": user_text,
+                "options": options,
+                "emit_options": True,
+                "mode": "pick_seat",  # select 时据此判断「选的是工位不是资产」
+            },
+            reason="list_nearby_seats",
+        )
         _clear_peer_product_pending(sid)
         return {
             "answer": json.dumps(
@@ -496,14 +534,18 @@ def run_workplace_repair(
                 }
             matched = data
 
-        _PENDING[sid] = {
-            "building": matched.get("building"),
-            "seat": matched.get("seat"),
-            "asset_id": selected,
-            "asset_type": matched.get("type"),
-            "original_text": user_text,
-            "symptom": symptom or pending.get("symptom") or "",
-        }
+        _write_pending(
+            sid,
+            {
+                "building": matched.get("building"),
+                "seat": matched.get("seat"),
+                "asset_id": selected,
+                "asset_type": matched.get("type"),
+                "original_text": user_text,
+                "symptom": symptom or pending.get("symptom") or "",
+            },
+            reason="select_asset",
+        )
         return {
             "answer": json.dumps(
                 {
@@ -539,7 +581,7 @@ def run_workplace_repair(
             }
         result = _execute_repair(aid, sym, urg, user_text)
         if sid:
-            _PENDING.pop(sid, None)  # 办完清状态，避免下一轮误用旧资产
+            clear_pending_workplace(sid)  # 办完清状态，避免下一轮误用旧资产
         return {
             "answer": json.dumps(
                 {
@@ -560,13 +602,17 @@ def run_workplace_repair(
     b = building or (data or {}).get("building") or ""
     s = seat or (data or {}).get("seat") or ""
     if sid and b and s:
-        _PENDING[sid] = {
-            "building": b,
-            "seat": s,
-            "original_text": user_text,
-            "symptom": symptom,
-            "urgency": urgency or "normal",
-        }
+        _write_pending(
+            sid,
+            {
+                "building": b,
+                "seat": s,
+                "original_text": user_text,
+                "symptom": symptom,
+                "urgency": urgency or "normal",
+            },
+            reason="start_confirm_seat",
+        )
         _clear_peer_product_pending(sid)
     return {
         "answer": json.dumps(

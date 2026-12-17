@@ -115,16 +115,20 @@ def reasoning_from_chunk(chunk: Any) -> str:
 
 
 def format_tool_call(name: str, args: Any = None) -> str:
+    from app.agent.tool_alias import tool_label
+
     detail = ""
     if isinstance(args, dict) and args:
         detail = " · " + ", ".join(f"{k}={str(v)[:40]}" for k, v in list(args.items())[:3])
     elif isinstance(args, str) and args.strip():
         detail = " · " + args.strip()[:80]
-    return f"调用工具 {name}{detail}"
+    return f"调用工具 {tool_label(name)}{detail}"
 
 
 def format_tool_result(name: str, output: Any, limit: int = 160) -> str:
+    from app.agent.tool_alias import tool_label
+
     preview = str(output or "").replace("\n", " ").strip()
     if len(preview) > limit:
         preview = preview[:limit] + "…"
-    return f"工具 {name} 返回" + (f"：{preview}" if preview else "")
+    return f"工具 {tool_label(name)} 返回" + (f"：{preview}" if preview else "")

@@ -90,12 +90,11 @@
               :class="[
                 seg.kind === 'thinking' ? 'thinking' : 'actions',
                 {
-                  streaming:
-                    loading &&
-                    i === messages.length - 1 &&
-                    isTraceSegActive(m.trace, si),
+                  streaming: isTraceSegStreaming(i, m.trace, si),
                 },
               ]"
+              :open="isTraceDetailsOpen(i, m.trace, si, seg)"
+              @toggle="onTraceToggle($event, i, si)"
             >
               <summary>
                 <span class="trace-label">
@@ -106,17 +105,17 @@
                   }}
                 </span>
                 <span
-                  v-if="
-                    loading &&
-                    i === messages.length - 1 &&
-                    isTraceSegActive(m.trace, si)
-                  "
+                  v-if="isTraceSegStreaming(i, m.trace, si)"
                   class="trace-dots"
                   aria-hidden="true"
                 ><i /><i /><i /></span>
               </summary>
-              <!-- 内容始终挂在 DOM 里累加；默认折叠，展开即看到当前进度并继续流式 -->
-              <div v-if="seg.kind === 'thinking'" class="trace-body">
+              <!-- 内容始终挂在 DOM；流式时固定高度只露末几行，结束后合拢，可再手动展开 -->
+              <div
+                v-if="seg.kind === 'thinking'"
+                class="trace-body"
+                :ref="(el) => setTraceBodyRef(i, si, el)"
+              >
                 {{ seg.content }}
               </div>
               <div v-else class="tool-list">
@@ -504,25 +503,80 @@ function isTraceSegActive(trace, segIndex) {
   return Array.isArray(trace) && segIndex === trace.length - 1
 }
 
-/** 解析「调用工具 / 工具返回」行为卡片字段 */
+/** 本轮助手消息里正在流式推进的轨迹段 */
+function isTraceSegStreaming(msgIndex, trace, segIndex) {
+  return (
+    loading.value &&
+    msgIndex === messages.value.length - 1 &&
+    isTraceSegActive(trace, segIndex)
+  )
+}
+
+/** 流式 Thought：强制展开固定窗；结束后合拢，用户可再手动打开 */
+const traceManualOpen = ref({})
+const traceBodyRefs = new Map()
+
+function traceKey(msgIndex, segIndex) {
+  return `${msgIndex}:${segIndex}`
+}
+
+function isTraceDetailsOpen(msgIndex, trace, segIndex, seg) {
+  if (
+    seg?.kind === 'thinking' &&
+    isTraceSegStreaming(msgIndex, trace, segIndex)
+  ) {
+    return true
+  }
+  return !!traceManualOpen.value[traceKey(msgIndex, segIndex)]
+}
+
+function onTraceToggle(ev, msgIndex, segIndex) {
+  const key = traceKey(msgIndex, segIndex)
+  const next = { ...traceManualOpen.value }
+  if (ev.target.open) next[key] = true
+  else delete next[key]
+  traceManualOpen.value = next
+}
+
+function setTraceBodyRef(msgIndex, segIndex, el) {
+  const key = traceKey(msgIndex, segIndex)
+  if (el) traceBodyRefs.set(key, el)
+  else traceBodyRefs.delete(key)
+}
+
+async function stickTraceBodyBottom(msgIndex, segIndex) {
+  await nextTick()
+  const el = traceBodyRefs.get(traceKey(msgIndex, segIndex))
+  if (el) el.scrollTop = el.scrollHeight
+}
+
+/** 解析「调用工具 / 工具返回」行为卡片字段（优先展示中文别名） */
 function parseToolLine(raw) {
   const text = String(raw || '').trim()
+  const splitLabel = (label) => {
+    const m = String(label || '').match(/^(.+?)\(([^)]+)\)$/)
+    if (m) return { alias: m[1], tech: m[2] }
+    return { alias: label, tech: '' }
+  }
   const call = text.match(/^调用工具\s+(\S+)(?:\s*[·.]\s*(.*))?$/)
   if (call) {
+    const { alias, tech } = splitLabel(call[1])
     return {
       kind: 'call',
       tag: 'call',
-      name: call[1],
-      detail: (call[2] || '').trim(),
+      name: alias,
+      detail: [tech, (call[2] || '').trim()].filter(Boolean).join(' · '),
     }
   }
   const ret = text.match(/^工具\s+(\S+)\s+返回(?:：|:)?\s*(.*)$/)
   if (ret) {
+    const { alias, tech } = splitLabel(ret[1])
+    const detail = (ret[2] || '').trim()
     return {
       kind: 'result',
       tag: 'result',
-      name: ret[1],
-      detail: (ret[2] || '').trim(),
+      name: alias,
+      detail: [tech, detail].filter(Boolean).join(' · '),
     }
   }
   return { kind: 'misc', tag: 'step', name: '', detail: text }
@@ -927,11 +981,18 @@ async function selectOption(item, messageIndex) {
   if (!value) return
   // 商品/支付/工位/设备卡：结构化旁路，服务端不经模型猜 action
   if (k === 'product') {
-    await send(value, { kind: 'product', skuId: item.skuId || value })
+    const skuId = String(item.skuId || value).trim()
+    const label =
+      String(item.title || '').trim() ||
+      (item.cardType != null ? `${item.cardType}天卡` : '') ||
+      skuId
+    // 气泡展示可读文案；skuId 走 client_event，避免只回传「7」被当成闲聊
+    await send(`选这个：${label}`, { kind: 'product', skuId })
     return
   }
   if (k === 'pay') {
-    await send(value, { kind: 'pay', orderId: item.orderId || value })
+    const orderId = String(item.orderId || value).trim()
+    await send(`确认支付：${orderId}`, { kind: 'pay', orderId })
     return
   }
   if (k === 'seat' || k === 'asset') {
@@ -964,6 +1025,8 @@ async function send(textOverride, clientEvent) {
   input.value = ''
   messages.value.push({ role: 'assistant', content: '', trace: [] })
   const assistantIndex = messages.value.length - 1
+  // 新一轮：清掉手动展开，避免旧 Thought 仍开着
+  traceManualOpen.value = {}
   loading.value = true
   await scrollBottom()
 
@@ -991,6 +1054,7 @@ async function send(textOverride, clientEvent) {
           }
         })
         messages.value[assistantIndex] = { ...msg, trace }
+        stickTraceBodyBottom(assistantIndex, 0)
         scrollBottom()
       },
       onThinking: (delta, seg = 0) => {
@@ -1001,6 +1065,7 @@ async function send(textOverride, clientEvent) {
           s.content = (s.content || '') + delta
         })
         messages.value[assistantIndex] = { ...msg, trace }
+        stickTraceBodyBottom(assistantIndex, seg)
         scrollBottom()
       },
       onAction: (line, seg = 0) => {
@@ -1044,6 +1109,12 @@ async function send(textOverride, clientEvent) {
     }
   } finally {
     loading.value = false
+    // 流式结束强制合拢本轮 Thought（仍可再点开看全文）
+    const next = { ...traceManualOpen.value }
+    for (const k of Object.keys(next)) {
+      if (k.startsWith(`${assistantIndex}:`)) delete next[k]
+    }
+    traceManualOpen.value = next
     await scrollBottom()
     focusInput()
   }

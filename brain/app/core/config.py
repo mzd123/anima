@@ -21,8 +21,8 @@ class Settings(BaseSettings):
     llm_api_key: str = "sk-xxx"
     llm_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     llm_model: str = "qwen-plus"
-    # 百炼 OpenAI 兼容：开启后流式返回 reasoning_content（模型真实思考）
-    llm_enable_thinking: bool = True
+    # 百炼 enable_thinking；前端已不展示 reasoning，默认关以省 token
+    llm_enable_thinking: bool = False
     # Streamable HTTP 端点；兼容旧环境变量 MCP_SSE_URL
     mcp_url: str = Field(
         default="http://127.0.0.1:8081/mcp",
@@ -81,7 +81,7 @@ class Settings(BaseSettings):
     skill_router_enabled: bool = True
     # true：模型判定主路径；false / 无 Key：回退规则结果
     skill_router_llm: bool = True
-    # 新编排：轻改写 → 粗分竖线 → 细意图/转移 → 终改写；失败 fail-open 回旧路由
+    # 意图管线（唯一路径）：轻清洗 → 粗分 → 细意图 → 终改写；失败本管线内兜底
     intent_pipeline_enabled: bool = True
     # 终改写 LLM（意图后）；false 时用槽位启发式拼接
     intent_final_rewrite_llm: bool = True

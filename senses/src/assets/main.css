@@ -391,6 +391,20 @@ body {
   background: rgba(248, 250, 252, 0.65);
   border-radius: 0 8px 8px 0;
 }
+/* 流式 Thought：固定矮窗，内容往上顶，只露末几行；结束后 details 合拢 */
+.trace.thinking.streaming .trace-body {
+  max-height: calc(1.55em * 4 + 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  mask-image: linear-gradient(to bottom, transparent 0, #000 18%, #000 100%);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 18%,
+    #000 100%
+  );
+}
 .tool-list {
   margin: 4px 0 8px 16px;
   display: flex;

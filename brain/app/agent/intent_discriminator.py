@@ -1,5 +1,5 @@
 """
-两段式意图链路（各一次模型调用，失败返回 None，编排层回退旧路由）：
+两段式意图链路（各一次模型调用，失败返回 None，编排层本管线内兜底）：
 
   classify_lane
       粗分竖线：tool / knowledge / chitchat / mixed
@@ -120,7 +120,7 @@ def classify_lane(
     """
     粗分本轮竖线。
 
-    返回 None 表示调用失败，由编排回退旧路由。
+    返回 None 表示调用失败，由编排本管线内兜底。
     """
     prev_json = json.dumps(
         prev_state.as_prompt_dict() if prev_state else None,

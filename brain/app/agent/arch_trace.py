@@ -11,10 +11,10 @@ PATH_CN: dict[str, str] = {
 }
 
 PATH_EXEC_CN: dict[str, str] = {
-    "chitchat": "直连 LLM，跳过知识库与工具（无 ReAct）",
-    "knowledge": "知识检索注入后直连 LLM（无 ReAct）",
-    "tool": "抽槽校验后，在工具子集上跑 ReAct",
-    "mixed": "任务 DAG：知识任务 → 工具 ReAct → 结果融合",
+    "chitchat": "直连模型闲聊，不查知识、不调工具",
+    "knowledge": "先查知识再直连模型回答",
+    "tool": "检查入参后，在可用工具里边想边调",
+    "mixed": "先查知识，再调工具，最后融合回答",
 }
 
 

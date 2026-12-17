@@ -1,10 +1,10 @@
 """
-对话外层编排：硬路由分发到四条竖线（行业架构图的「技能/意图路由」节点）。
+对话外层编排：意图管线分发到四条竖线。
 
-主路径（INTENT_PIPELINE_ENABLED）：
-  轻改写 → 粗分竖线 → 细意图/转移 → 终改写 → 定竖线执行
+主路径：
+  轻清洗 → 粗分竖线 → 细意图/转移 → 终改写 → 定竖线 → 检索 → 执行
   slot_actions 只拼终改写，不写 pending；转移时 clear pending。
-失败或关闭开关：回退「意图前改写 + route_skills + pending sticky」。
+  粗分/细意图失败：本管线内兜底，不再回退旧 skill_router。
 
 重要约束：
   ReAct 不是全局路由器！它只出现在 tool / mixed 竖线内部。
@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
@@ -28,6 +28,7 @@ from app.agent.active_task_state import (
     get_active_task_state,
     merge_slots,
 )
+from app.agent import process_thinking as pt
 from app.agent.intent_discriminator import (
     IntentDecision,
     LaneDecision,
@@ -50,7 +51,6 @@ from app.agent.skill_router import (
     LABEL_REFUND,
     LABEL_WORKPLACE,
     RoutePlan,
-    route_skills,
 )
 from app.agent.slot_guard import check_slots
 from app.agent.task_planner import build_task_plan
@@ -328,84 +328,46 @@ def _route_from_lane_intent(lane: LaneDecision, fine: IntentDecision) -> RoutePl
     return route
 
 
-def _legacy_prepare_and_route(
+def _fail_open_lane() -> LaneDecision:
+    return LaneDecision(
+        lane="chitchat",
+        reason="粗分失败，兜底闲聊",
+        confidence=0.2,
+        decided_by="fail_open",
+    )
+
+
+def _fail_open_fine(lane: LaneDecision) -> IntentDecision:
+    """细意图失败时按竖线兜底，不再回退旧 skill_router。"""
+    if lane.lane == "knowledge":
+        intent, need_kb = "knowledge", True
+    elif lane.lane in ("tool", "mixed"):
+        # 无法可靠细分技能时走知识，避免误开工具
+        intent, need_kb = "knowledge", True
+    else:
+        intent, need_kb = "chitchat", False
+    return IntentDecision(
+        intent=intent,
+        relation="new",
+        need_knowledge=need_kb,
+        reason=f"细意图失败，按竖线={lane.lane} 兜底 intent={intent}",
+        confidence=0.2,
+        decided_by="fail_open",
+    )
+
+
+def _run_intent_pipeline(
     *,
     message: str,
     session_id: str,
     history_snippets: list[str] | None,
     pending: str | None,
+    on_progress: Callable[[str], None] | None = None,
 ) -> tuple[PreparedQuery, RoutePlan, str | None]:
     """
-    旧路径兜底：先改写再 route_skills，再用 pending 做 sticky / clear。
+    唯一编排主路径（失败只做本管线内兜底，不再走旧路由）：
 
-    新意图管线失败、或 INTENT_PIPELINE_ENABLED=false 时走这里。
-    """
-    logger.info("[路由] 走旧路由（先改写再 skill_router）| session=%s", session_id)
-    prepared = prepare_query(message, history_snippets=history_snippets or [])
-    route_text = prepared.contextualized or prepared.cleaned or prepared.original or message
-    logger.info(
-        "[query改写] 旧管线完成 | cleaned=%s | contextualized=%s | retrieval=%s | notes=%s",
-        (prepared.cleaned or "")[:60],
-        (route_text or "")[:60],
-        (prepared.retrieval_query or "")[:60],
-        prepared.notes,
-    )
-    if settings.skill_router_enabled:
-        logger.info("[路由] 开始 skill_router 判定 | 输入=%r", (route_text or "")[:80])
-        route = route_skills(route_text)
-        route = build_task_plan(route_text, route)
-        logger.info(
-            "[路由] skill_router 完成 | decided_by=%s | primary=%s | labels=%s | conf=%.2f | reason=%s",
-            getattr(route, "decided_by", "?"),
-            route.primary,
-            route.labels,
-            route.confidence,
-            (route.reason or "")[:120],
-        )
-    else:
-        route = RoutePlan(
-            labels=[LABEL_KNOWLEDGE],
-            primary=LABEL_KNOWLEDGE,
-            confidence=0.5,
-            reason="router_disabled",
-        )
-        logger.info("[路由] skill_router 已关闭，默认走 knowledge")
-
-    if pending:
-        if _route_aligned_with_pending(route, pending):
-            route = _apply_pending_override(route, pending)
-            route = build_task_plan(route_text, route)
-            logger.info(
-                "[状态机] 仍在当前业务流程，覆盖路由 | pending=%s | primary=%s | labels=%s",
-                pending,
-                route.primary,
-                route.labels,
-            )
-        else:
-            logger.info(
-                "[状态机] 已离开当前业务，清理 pending | was=%s | primary=%s | labels=%s",
-                pending,
-                route.primary,
-                route.labels,
-            )
-            _clear_session_pendings(session_id)
-            pending = None
-    else:
-        logger.info("[状态机] 无进行中流程，沿用路由结果")
-    return prepared, route, pending
-
-
-def _try_intent_pipeline(
-    *,
-    message: str,
-    session_id: str,
-    history_snippets: list[str] | None,
-    pending: str | None,
-) -> tuple[PreparedQuery, RoutePlan, str | None] | None:
-    """
-    新编排主路径（任一步关键失败返回 None → 调用方走旧路径）：
-
-      轻度改写 → 读活跃任务 → 粗分竖线 → 细意图/转移 → 槽位合并(仅改写) → 最终改写
+      轻度清洗 → 粗分竖线 → 细意图/转移 → 槽位合并(仅改写) → 最终改写
     """
     snippets = history_snippets or []
     logger.info(
@@ -414,15 +376,17 @@ def _try_intent_pipeline(
         pending or "无",
     )
 
-    # 只去噪，不做指代补全
+    # 1) 轻度清洗
+    pt.notify(on_progress, pt.begin_clean())
     prepared = light_prepare(message)
     curr = prepared.cleaned or prepared.original or message
     logger.info(
-        "[query改写] 轻度改写完成 | 原话=%r | cleaned=%r | notes=%s",
+        "[query改写] 轻度清洗完成 | 原话=%r | cleaned=%r | notes=%s",
         (prepared.original or "")[:60],
         (curr or "")[:60],
         prepared.notes,
     )
+    pt.notify(on_progress, pt.end_clean(prepared))
 
     # 读进行中任务，给粗分/细意图当上下文
     prev = get_active_task_state(session_id)
@@ -443,6 +407,8 @@ def _try_intent_pipeline(
             len(snippets),
         )
 
+    # 2) 粗分竖线
+    pt.notify(on_progress, pt.begin_lane())
     logger.info("[意图管线] 开始粗分竖线 | 当前句=%r", (curr or "")[:80])
     lane = classify_lane(
         curr,
@@ -450,21 +416,22 @@ def _try_intent_pipeline(
         last_bot_msg=last_bot,
         history_snippets=snippets,
     )
+    lane_fail = lane is None
     if lane is None:
-        logger.warning(
-            "[意图管线] 粗分竖线失败，将回退旧路由 | 当前句=%r",
-            (curr or "")[:80],
-        )
-        return None
+        logger.warning("[意图管线] 粗分竖线失败，兜底闲聊 | 当前句=%r", (curr or "")[:80])
+        lane = _fail_open_lane()
     logger.info(
-        "[意图管线] 粗分竖线完成 | 竖线=%s | conf=%.2f | reason=%s",
+        "[意图管线] 粗分竖线完成 | 竖线=%s | conf=%.2f | reason=%s | fail_open=%s",
         lane.lane,
         lane.confidence,
         (lane.reason or "")[:120],
+        lane_fail,
     )
+    pt.notify(on_progress, pt.end_lane(lane, fail_open=lane_fail))
 
-    # 闲聊不再调第二次 LLM
+    # 3) 细意图
     if lane.lane == "chitchat":
+        pt.notify(on_progress, pt.begin_fine(skip=True))
         fine = IntentDecision(
             intent="chitchat",
             relation="new",
@@ -472,7 +439,9 @@ def _try_intent_pipeline(
             decided_by="lane",
         )
         logger.info("[意图管线] 竖线是闲聊，跳过细意图模型 | intent=chitchat")
+        pt.notify(on_progress, pt.end_fine(fine, skipped=True))
     else:
+        pt.notify(on_progress, pt.begin_fine())
         logger.info(
             "[意图管线] 开始细意图判别 | 竖线=%s | 当前句=%r",
             lane.lane,
@@ -485,21 +454,24 @@ def _try_intent_pipeline(
             last_bot_msg=last_bot,
             history_snippets=snippets,
         )
+        fine_fail = fine is None
         if fine is None:
             logger.warning(
-                "[意图管线] 细意图判别失败，将回退旧路由 | 竖线=%s | 当前句=%r",
+                "[意图管线] 细意图失败，本管线内兜底 | 竖线=%s | 当前句=%r",
                 lane.lane,
                 (curr or "")[:80],
             )
-            return None
+            fine = _fail_open_fine(lane)
         logger.info(
-            "[意图管线] 细意图完成 | intent=%s | 关系=%s | 是否转移=%s | 需要知识=%s | reason=%s",
+            "[意图管线] 细意图完成 | intent=%s | 关系=%s | 是否转移=%s | 需要知识=%s | reason=%s | fail_open=%s",
             fine.intent,
             fine.relation,
             fine.is_shifted,
             fine.need_knowledge,
             (fine.reason or "")[:120],
+            fine_fail,
         )
+        pt.notify(on_progress, pt.end_fine(fine, fail_open=fine_fail))
 
     # 槽位只给终改写用，绝不写回 pending
     merged = merge_slots(prev.slots if prev else {}, fine.slot_actions)
@@ -554,7 +526,8 @@ def _try_intent_pipeline(
             left_tool,
         )
 
-    # 终改写；闲聊可跳过 LLM
+    # 4) 终改写；闲聊可跳过 LLM
+    pt.notify(on_progress, pt.begin_rewrite())
     skip_final_llm = lane.lane == "chitchat"
     slots_for_rewrite = (
         merged if not left_tool else (merged if fine.intent == "knowledge" else {})
@@ -579,6 +552,7 @@ def _try_intent_pipeline(
         (prepared.retrieval_query or "")[:60],
         prepared.notes,
     )
+    pt.notify(on_progress, pt.end_rewrite(prepared))
 
     route_text = prepared.contextualized or prepared.cleaned or message
     route = _route_from_lane_intent(lane, fine)
@@ -621,44 +595,64 @@ def plan_turn(
     userid: str,
     history: list[Any],
     history_snippets: list[str] | None = None,
+    on_progress: Callable[[str], None] | None = None,
 ) -> TurnPlan:
     """
-    编排主入口。
+    编排主入口（仅意图管线；无旧 skill_router 回退）。
 
-    分支顺序：
-      1) 卡点选/短填槽 + 有 pending → 旁路锁技能（不跑意图 LLM）
-      2) INTENT_PIPELINE_ENABLED → 新意图管线（失败则旧路由）
-      3) 否则整段旧路由
-    之后统一：定竖线 → 检索 → 抽槽 → 产出 TurnPlan。
+      卡点选/短填槽旁路（有 pending）
+        或 清洗 → 粗分竖线 → 细意图 → 终改写
+      → 定竖线 → 检索 → 抽槽 → TurnPlan
+
+    on_progress：每步开始/结束回调 Thought 文案（供 SSE 流式推送）。
     """
     logger.info(
-        "[query改写] 本轮开始 | session=%s | userid=%s | 原话=%r",
+        "[编排] 本轮开始 | session=%s | userid=%s | 原话=%r",
         session_id,
         userid,
         (message or "")[:80],
     )
+    pt.notify(on_progress, pt.header())
 
     # 先轻清洗，便于识别「是/好/T3-12-08」这类填槽，避免被指代补全污染
     early_clean = light_clean((message or "").strip()) or (message or "").strip()
     pending = _pending_override(session_id, user_text=early_clean)
     logger.info(
-        "[编排] 开场检查 | 轻清洗=%r | pending=%s | 意图管线开关=%s",
+        "[编排] 开场检查 | 轻清洗=%r | pending=%s",
         (early_clean or "")[:60],
         pending or "无",
-        settings.intent_pipeline_enabled,
     )
 
     if pending and _is_pending_slot_reply(early_clean):
-        # 短确认/点选：跳过改写与意图 LLM，直接锁当前流程
+        # 短确认/点选：跳过意图 LLM，直接锁当前流程（买卡选品由目录解析旁路处理，不在这里硬拼文案）
         logger.info(
-            "[编排] 命中卡点选/短填槽，跳过意图模型 | pending=%s | text=%r",
+            "[编排] 命中进行中流程的短回复，跳过意图判别 | 流程=%s | 原话=%r",
             pending,
             (early_clean or "")[:40],
         )
+        pt.notify(on_progress, pt.begin_clean())
         prepared = prepare_query(
             message,
             history_snippets=history_snippets or [],
             lightweight=True,
+        )
+        pt.notify(on_progress, pt.end_clean(prepared))
+        # 短填不跑粗分/细意图/终改写：Thought 必须写清楚，避免看起来像「改写了」
+        pt.notify(
+            on_progress,
+            "2. 跳过：粗分竖线（进行中流程短回复，直接锁当前技能）\n",
+        )
+        pt.notify(
+            on_progress,
+            "3. 跳过：细意图判别（同上）\n",
+        )
+        pt.notify(
+            on_progress,
+            pt.end_rewrite(
+                prepared,
+                skipped=True,
+                reason="进行中流程短回复，未调用终改写模型",
+            ),
         )
         route_text = prepared.cleaned or prepared.original or message
         route = RoutePlan(
@@ -670,39 +664,21 @@ def plan_turn(
         )
         route = build_task_plan(route_text, route)
         logger.info(
-            "[编排] 旁路已锁定当前技能 | pending=%s | primary=%s | labels=%s | cleaned=%r",
+            "[编排] 已锁定当前进行中流程 | 流程=%s | 主技能=%s | 清洗后=%r",
             pending,
             route.primary,
-            route.labels,
-            (prepared.cleaned or "")[:60],
+            (route_text or "")[:60],
         )
-    elif settings.intent_pipeline_enabled:
-        logger.info("[编排] 走新意图管线：轻度改写 → 粗分竖线 → 细意图 → 最终改写")
-        piped = _try_intent_pipeline(
-            message=message,
-            session_id=session_id,
-            history_snippets=history_snippets,
-            pending=pending,
-        )
-        if piped is None:
-            logger.warning("[编排] 新意图管线失败，改走旧路由")
-            prepared, route, pending = _legacy_prepare_and_route(
-                message=message,
-                session_id=session_id,
-                history_snippets=history_snippets,
-                pending=pending,
-            )
-        else:
-            prepared, route, pending = piped
-            logger.info("[编排] 新意图管线成功，准备按竖线执行")
     else:
-        logger.info("[编排] 意图管线关闭，直接走旧路由")
-        prepared, route, pending = _legacy_prepare_and_route(
+        logger.info("[编排] 意图管线：清洗 → 粗分竖线 → 细意图 → 终改写")
+        prepared, route, pending = _run_intent_pipeline(
             message=message,
             session_id=session_id,
             history_snippets=history_snippets,
             pending=pending,
+            on_progress=on_progress,
         )
+        logger.info("[编排] 意图管线完成，准备按竖线执行")
 
     route_text = prepared.contextualized or prepared.cleaned or prepared.original or message
     logger.info(
@@ -713,31 +689,37 @@ def plan_turn(
         getattr(route, "decided_by", "?"),
     )
 
-    # 定竖线（闲聊 / 知识 / 工具 / 混合）
+    # 5) 定竖线（闲聊 / 知识 / 工具 / 混合）
+    pt.notify(on_progress, pt.begin_route())
     path = resolve_path(route, pending_label=pending)
-    skip_kb = path == "chitchat"
+    # 进行中短填（如选品回「7」）不必去知识库搜「数字7」
+    skip_kb = path == "chitchat" or getattr(route, "decided_by", "") == "pending"
     use_react = path in ("tool", "mixed")
     use_dag = path == "mixed" and settings.dag_executor_enabled
     allowed = allowed_tools_for(route, pending_label=pending) if use_react else set()
     lane = arch_trace.path_cn(path)
+    exec_desc = arch_trace.path_exec_desc(path)
     logger.info(
-        "[编排] 本轮竖线已确定 | 竖线=%s | path=%s | primary=%s | labels=%s | reason=%s | 执行方式=%s",
+        "[编排] 本轮走%s竖线 | 主技能=%s | 原因=%s | 怎么跑=%s",
         lane,
-        path,
         route.primary,
-        route.labels,
-        route.reason,
-        arch_trace.path_exec_desc(path),
+        (route.reason or "")[:120],
+        exec_desc,
     )
     logger.info(
-        "[编排] 执行开关 | 跳过知识库=%s | 用ReAct=%s | 用DAG=%s | 工具白名单=%s",
+        "[编排] 执行开关 | 跳过知识库=%s | 带工具循环=%s | 混合DAG=%s | 可用工具=%s",
         skip_kb,
         use_react,
         use_dag,
         sorted(allowed),
     )
+    pt.notify(
+        on_progress,
+        pt.end_route(route, lane_cn=lane, exec_desc=exec_desc),
+    )
 
-    # 知识/混合：可拆子查询；闲聊跳过
+    # 6) 知识/混合：可拆子查询；闲聊跳过
+    pt.notify(on_progress, pt.begin_retrieve(skip_kb=skip_kb))
     sub_queries: list[str] = []
     if skip_kb:
         logger.info("[检索] 闲聊竖线，跳过知识子查询分解")
@@ -775,6 +757,15 @@ def plan_turn(
         kb_low,
         skip_kb,
     )
+    pt.notify(
+        on_progress,
+        pt.end_retrieve(
+            hints=hints,
+            sub_queries=sub_queries,
+            kb_low=kb_low,
+            skip_kb=skip_kb,
+        ),
+    )
 
     # 组装竖线 system prompt + 抽槽
     logger.info("[编排] 组装 SystemPrompt | 竖线=%s", lane)
@@ -788,20 +779,21 @@ def plan_turn(
         system_prompt = TOOL_PROMPT + "\n\n" + route.system_hint()
 
     if settings.slot_guard_enabled and path in ("tool", "mixed"):
+        # 入参检查：工具开跑前还缺不缺关键字段（订单号/工位等）
         slot = check_slots(route_text, route, kb_low_confidence=kb_low)
         hint = slot.system_hint()
         if hint:
             system_prompt += "\n\n" + hint
             logger.info(
-                "[抽槽] 有约束 | 缺失=%s | 已有=%s | 转人工=%s",
-                slot.missing,
-                slot.present,
-                slot.transfer_human,
+                "[入参检查] 还缺信息，已写入提示 | 缺少=%s | 已有=%s | 建议转人工=%s",
+                slot.missing or "无",
+                slot.present or "无",
+                "是" if slot.transfer_human else "否",
             )
         else:
-            logger.info("[抽槽] 通过，无额外约束")
+            logger.info("[入参检查] 关键字段齐全，可直接调工具")
     elif path in ("chitchat", "knowledge"):
-        logger.info("[抽槽] %s竖线不走抽槽（无工具）", lane)
+        logger.info("[入参检查] %s竖线不调工具，跳过", lane)
 
     # 买卡：显式钉死「司机号服务端注入，禁止反问」
     if LABEL_PRODUCT in set(route.labels) | {route.primary} or "productPurchase" in allowed:

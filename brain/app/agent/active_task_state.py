@@ -68,6 +68,20 @@ class SlotActions:
         )
 
 
+def log_slots_change(
+    scope: str,
+    before: dict[str, Any] | None,
+    after: dict[str, Any] | None,
+    **extra: Any,
+) -> None:
+    """槽位变更前后各打一行，便于对照。"""
+    extra_s = ""
+    if extra:
+        extra_s = " | " + " | ".join(f"{k}={v}" for k, v in extra.items())
+    logger.info("[槽位] %s | 变更前=%s%s", scope, dict(before or {}), extra_s)
+    logger.info("[槽位] %s | 变更后=%s%s", scope, dict(after or {}), extra_s)
+
+
 def merge_slots(prev_slots: dict[str, Any] | None, actions: SlotActions) -> dict[str, Any]:
     """
     按 inherit → update → drop 合并出「本轮改写用」槽位视图。
@@ -75,6 +89,13 @@ def merge_slots(prev_slots: dict[str, Any] | None, actions: SlotActions) -> dict
     注意：结果只进终改写，不会写回各 skill 的 pending。
     """
     prev = dict(prev_slots or {})
+    logger.info(
+        "[槽位] 改写合并 | 变更前=%s | 继承=%s | 更新=%s | 丢弃=%s",
+        prev,
+        actions.inherit,
+        actions.update,
+        actions.drop,
+    )
     out: dict[str, Any] = {}
     for key in actions.inherit:
         if key in prev:
@@ -83,14 +104,7 @@ def merge_slots(prev_slots: dict[str, Any] | None, actions: SlotActions) -> dict
         out[key] = val
     for key in actions.drop:
         out.pop(key, None)
-    logger.info(
-        "[槽位] 合并完成（只用于改写）| 原槽=%s | 继承=%s | 更新=%s | 丢弃=%s | 结果=%s",
-        prev,
-        actions.inherit,
-        actions.update,
-        actions.drop,
-        out,
-    )
+    logger.info("[槽位] 改写合并 | 变更后=%s", out)
     return out
 
 

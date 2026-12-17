@@ -68,8 +68,13 @@ def _card_type_days(item: dict[str, Any]) -> int | None:
     return None
 
 
-def _days_mentioned_in_text(text: str) -> list[int]:
-    """用户话里点到的天数（阿拉伯/中文）；长词优先，避免「五」误伤「十五」。"""
+def _days_mentioned_in_text(
+    text: str, *, catalog: list[dict[str, Any]] | None = None
+) -> list[int]:
+    """用户话里点到的天数（阿拉伯/中文）；长词优先，避免「五」误伤「十五」。
+
+    纯数字「7」不写死套餐表：仅当本轮目录里真有对应 cardType 才算点到。
+    """
     raw = _normalize_user_text(text)
     if not raw:
         return []
@@ -80,6 +85,11 @@ def _days_mentioned_in_text(text: str) -> list[int]:
     for cn, days in sorted(_CN_DAY_TO_TYPE.items(), key=lambda x: -len(x[0])):
         if re.search(rf"{cn}\s*天", raw):
             found.append(days)
+    # 纯数字：只对目录里出现的天数生效（目录变了不用改代码）
+    if re.fullmatch(r"\d{1,2}", raw) and catalog:
+        n = int(raw)
+        if any(_card_type_days(it) == n for it in catalog):
+            found.append(n)
     # 去重保序
     return list(dict.fromkeys(found))
 
@@ -307,6 +317,21 @@ def consume_product_options_for_emit(session_id: str) -> list[dict[str, Any]]:
     return list(options) if isinstance(options, list) else []
 
 
+def peek_confirm_pay_options(session_id: str) -> list[dict[str, Any]]:
+    """emit 标记丢失时的兜底：confirm_pay 阶段仍有支付卡则原样返回（不改 pending）。"""
+    pending = _PENDING.get(session_id) or {}
+    if pending.get("stage") != "confirm_pay":
+        return []
+    opts = pending.get("options") or []
+    if not (
+        isinstance(opts, list)
+        and opts
+        and all(isinstance(o, dict) and o.get("kind") == "pay" for o in opts)
+    ):
+        return []
+    return list(opts)
+
+
 def product_owns_session(session_id: str) -> bool:
     """售卖状态机未结束时占用会话（与退款互斥）。"""
     if not session_id:
@@ -417,6 +442,37 @@ def _user_facing_reply(data: dict[str, Any]) -> str:
     return data.get("hint") or "请继续。"
 
 
+def _product_bypass_result(
+    sid: str, raw: str, *, action_line: str
+) -> dict[str, Any]:
+    data = _parse_json(raw) if isinstance(raw, str) else None
+    if not isinstance(data, dict):
+        data = {"status": "error", "error": "bad_bypass_payload"}
+    options = consume_product_options_for_emit(sid)
+    # 兜底：已下单待支付但 emit 标记丢了，仍推支付卡，避免「请点下方支付卡」却空白
+    if not options:
+        options = peek_confirm_pay_options(sid)
+        if options:
+            logger.warning(
+                "[商品] emit_options 丢失，兜底重推支付卡 | sid=%s | n=%s",
+                sid,
+                len(options),
+            )
+    logger.info(
+        "[商品] 旁路完成 | %s | status=%s | options=%s",
+        action_line,
+        data.get("status"),
+        len(options),
+    )
+    return {
+        "answer": _user_facing_reply(data),
+        "options": options,
+        "tool_json": raw if isinstance(raw, str) else _json_out(data),
+        "action_line": action_line,
+        "status": data.get("status"),
+    }
+
+
 def try_handle_product_client_event(
     session_id: str,
     message: str,
@@ -433,41 +489,77 @@ def try_handle_product_client_event(
     pending = _PENDING.get(sid) or {}
     stage = pending.get("stage")
     text = (message or "").strip()
+    logger.info(
+        "[商品] 点卡旁路尝试 | kind=%s | stage=%s | message=%r | skuId=%r | orderId=%r",
+        kind,
+        stage,
+        text[:40],
+        client_event.get("skuId"),
+        client_event.get("orderId"),
+    )
 
     if kind == "product":
         if stage != "select_sku":
+            logger.info("[商品] 点卡旁路跳过：阶段不是 select_sku | stage=%s", stage)
             return None
         sku = str(client_event.get("skuId") or "").strip()
         if not sku:
+            # 前端偶发只带回天数文案，按目录解析
+            sku = _pick_sku("", text, pending) or ""
+        if not sku:
+            logger.info("[商品] 点卡旁路跳过：无 skuId 且无法从文案解析")
             return None
         raw = run_product_purchase(
             text or sku, action="select", sku_id=sku, session_id=sid
         )["answer"]
-        action_line = f"商品卡旁路 select sku_id={sku}"
-    else:
-        if stage != "confirm_pay":
-            return None
-        oid = str(
-            client_event.get("orderId") or pending.get("order_id") or ""
-        ).strip()
-        if not oid:
-            return None
-        raw = run_product_purchase(
-            text or "确认支付", action="pay", order_id=oid, session_id=sid
-        )["answer"]
-        action_line = f"支付卡旁路 pay order_id={oid}"
+        return _product_bypass_result(
+            sid, raw, action_line=f"商品卡旁路 select sku_id={sku}"
+        )
 
-    data = _parse_json(raw) if isinstance(raw, str) else None
-    if not isinstance(data, dict):
-        data = {"status": "error", "error": "bad_bypass_payload"}
-    options = consume_product_options_for_emit(sid)
-    return {
-        "answer": _user_facing_reply(data),
-        "options": options,
-        "tool_json": raw if isinstance(raw, str) else _json_out(data),
-        "action_line": action_line,
-        "status": data.get("status"),
-    }
+    if stage != "confirm_pay":
+        logger.info("[商品] 支付卡旁路跳过：阶段不是 confirm_pay | stage=%s", stage)
+        return None
+    oid = str(
+        client_event.get("orderId") or pending.get("order_id") or ""
+    ).strip()
+    if not oid:
+        return None
+    raw = run_product_purchase(
+        text or "确认支付", action="pay", order_id=oid, session_id=sid
+    )["answer"]
+    return _product_bypass_result(
+        sid, raw, action_line=f"支付卡旁路 pay order_id={oid}"
+    )
+
+
+def try_handle_product_text_select(
+    session_id: str, message: str
+) -> dict[str, Any] | None:
+    """选品阶段：用户话能唯一对上本轮目录 sku → 与点商品卡同一条旁路。
+
+    不对口语句式做枚举扩写；只拿 MCP 目录做解析，对不上就返回 None 交给模型。
+    """
+    sid = (session_id or "").strip()
+    text = (message or "").strip()
+    if not sid or not text:
+        return None
+    pending = _PENDING.get(sid) or {}
+    if pending.get("stage") != "select_sku":
+        return None
+    sku = _pick_sku("", text, pending)
+    if not sku:
+        return None
+    logger.info(
+        "[商品] 目录命中选品旁路 | message=%r | sku_id=%s",
+        text[:40],
+        sku,
+    )
+    raw = run_product_purchase(
+        text, action="select", sku_id=sku, session_id=sid
+    )["answer"]
+    return _product_bypass_result(
+        sid, raw, action_line=f"目录命中选品旁路 select sku_id={sku}"
+    )
 
 
 def _normalize_action(action: str) -> str:
@@ -542,7 +634,7 @@ def _text_has_needle(text: str, needle: str) -> bool:
 
 def _resolve_sku_by_days(catalog: list[dict[str, Any]], text: str) -> str | None:
     """按用户提到的天数对齐 catalog.cardType / 名称天数。"""
-    days = _days_mentioned_in_text(text)
+    days = _days_mentioned_in_text(text, catalog=catalog)
     if not days:
         return None
     hits: list[str] = []
@@ -622,7 +714,7 @@ def _resolve_explicit_sku(
         from_text = _resolve_sku_against_catalog(catalog, text=text)
         if from_text:
             return from_text
-        if _days_mentioned_in_text(text):
+        if _days_mentioned_in_text(text, catalog=catalog):
             return None
         from_id = _resolve_sku_against_catalog(catalog, sku_id=sku_id, text="")
         if from_id:
