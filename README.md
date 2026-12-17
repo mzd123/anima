@@ -1,6 +1,14 @@
 # Anima
 
-智能问答 Agent 单体仓库（拟人隐喻）：用户在感官里对话，大脑编排意图与工具，手脚经 MCP 打真实世界，知识运营走金库。
+Anima 是一个能回答知识问题、办理商品选购和工位报修的对话智能体。仓库包含面向用户的对话系统和独立的知识运营台。
+
+## 系统架构
+
+[![Anima 系统架构：中央是 brain 的规划、状态、上下文与技能，左侧是知识运营与记忆，右侧是模型与业务工具，底部是共享基础设施](docs/anima-architecture.svg)](docs/anima-architecture.svg)
+
+- **对话决策**：`senses` 只接入 `brain`。[编排器](brain/app/agent/orchestrator.py)选择闲聊、知识、工具或混合策略。只有工具和混合任务使用 ReAct；命中[卡片确认](brain/app/agent/service.py)时，技能直接处理，不再请求模型。
+- **知识与记忆**：`vault-web` 只接入 `vault`。运营人员维护百炼中的文档与用户记忆，`brain` 在对话时[检索并注入上下文](brain/app/agent/context_inject.py)，对话结束后异步写入记忆。运营服务不参与在线问答。
+- **业务执行**：`limbs` 通过 MCP 提供工具。工位报修和退款使用本地模拟数据；商品售卖通过 Dubbo 访问 `reality`，接口定义在 [reality-api](reality/reality-api/)，实现在 [reality-server](reality/reality-server/)。跨工程规格见 [OpenSpec](openspec/specs/)。
 
 ## 工程一览
 
@@ -19,23 +27,6 @@
 |------|------|------|
 | MySQL 8.0 | 会话 / 鉴权等 | `3306` |
 | Nacos | reality 注册中心（不用 ZK） | `8848` |
-
-## 调用关系
-
-```
-senses ──HTTP/SSE──► brain ──MCP──► limbs ──Dubbo/Nacos──► reality
-                       │
-                       └──► 百炼文档知识库 / 记忆库
-
-vault-web ──HTTP──► vault ──► 百炼（运营上传 / 试检索）
-```
-
-边界约定：
-
-- `senses` 只调 `brain`；`vault-web` 只调 `vault`
-- `brain` 是唯一对话编排层（意图管线 → 竖线执行 → 工具 / 直连 LLM）
-- `limbs` 只暴露业务 MCP；售卖等真实能力经 Dubbo 调 `reality`
-- 跨工程契约见 `openspec/specs/`（如商品售卖）
 
 ## 快速启动
 

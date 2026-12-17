@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760" role="img" aria-labelledby="title desc" lang="zh-CN">
+  <title id="title">Anima 智能体系统架构</title>
+  <desc id="desc">用户通过 senses 与 brain 交互。brain 管理意图、计划、会话状态、知识上下文与技能，按任务选择执行策略。左侧 vault-web 和 vault 独立运营百炼文档知识库与用户记忆库。右侧为模型推理、limbs 工具服务和 reality 售卖业务。底部为数据存储、服务发现与请求追踪。</desc>
+  <defs>
+    <style>
+      text { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 19px; fill: #34465e }
+      .title { font-size: 23px; font-weight: 700; fill: #122742 }
+      .module { font-size: 20px; font-weight: 700; fill: #18365d }
+      .name { font-size: 19px; font-weight: 600; fill: #53657c }
+      .link { font-size: 17px; font-weight: 600; fill: #4d6079 }
+      .teal { fill: #08685e }
+      .blue { fill: #1e50ad }
+      .amber { fill: #924611 }
+      .line { fill: none; stroke: #657b93; stroke-width: 2; marker-end: url(#arrow) }
+      .icon { fill: none; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round }
+    </style>
+    <marker id="arrow" orient="auto" markerWidth="6" markerHeight="6" refX="5" refY="3">
+      <path fill="#657b93" d="M0 0 6 3 0 6Z"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="760" rx="16" fill="#f8fafc"/>
+
+  <!-- Only interfaces between systems are drawn. The four strategies are alternatives. -->
+  <g class="line">
+    <path d="M149 112V166"/>
+    <path d="M600 112V166"/>
+    <path d="M149 306V370"/>
+    <path d="M349 451H277"/>
+    <path d="M851 200H1038Q1051 200 1051 187V114"/>
+    <path d="M851 370H923"/>
+    <path d="M1051 414V474"/>
+  </g>
+  <g>
+    <text class="link" x="163" y="145">HTTP</text>
+    <text class="link" x="614" y="145">HTTP / SSE</text>
+    <text class="link" x="163" y="345">内容维护</text>
+    <text class="link" x="312" y="438" text-anchor="middle">读写</text>
+    <text class="link" x="949" y="187" text-anchor="middle">模型推理</text>
+    <text class="link" x="888" y="357" text-anchor="middle">MCP</text>
+    <text class="link" x="1064" y="451">Dubbo</text>
+  </g>
+
+  <!-- User interface and agent runtime -->
+  <g id="senses">
+    <rect x="349" y="24" width="502" height="88" rx="12" fill="#e8f0ff" stroke="#9fbef1"/>
+    <path class="icon" stroke="#2356ad" d="M380 50h29a5 5 0 0 1 5 5v20a5 5 0 0 1-5 5h-15l-11 9v-9h-3a5 5 0 0 1-5-5V55a5 5 0 0 1 5-5ZM385 61h19m-19 9h12"/>
+    <text class="title blue" x="434" y="60">用户对话</text>
+    <text class="name blue" x="547" y="60">senses</text>
+    <text x="434" y="90">流式问答 · 交互卡片 · 会话回放</text>
+  </g>
+  <g id="brain">
+    <rect x="349" y="168" width="502" height="444" rx="14" fill="#fff" stroke="#3766b6" stroke-width="2"/>
+    <path fill="#1c468d" d="M363 168H837Q851 168 851 182V232H349V182Q349 168 363 168Z"/>
+    <g class="icon" stroke="#fff" transform="translate(376 185)">
+      <rect x="3" y="3" width="24" height="24" rx="4"/>
+      <path d="M10 0v3m10-3v3M10 27v3m10-3v3M0 10h3m-3 10h3m24-10h3m-3 10h3M10 10h10v10H10Z"/>
+    </g>
+    <text x="421" y="209" style="font-size:26px;font-weight:700;fill:#fff">智能体编排核心</text>
+    <text x="824" y="208" text-anchor="end" style="font-size:23px;font-weight:600;fill:#fff">brain</text>
+
+    <path stroke="#d7e1ef" stroke-width="1.5" d="M600 252V466M373 359H827"/>
+    <g transform="translate(375 0)">
+      <text class="module blue" y="272">意图与规划</text>
+      <text y="304">意图路由 · 问题改写</text>
+      <text y="333">任务拆解 · 依赖分析</text>
+      <text class="module blue" y="397">上下文构建</text>
+      <text y="429">知识召回 · 置信度判断</text>
+      <text y="458">记忆检索 · 异步写入</text>
+    </g>
+    <g transform="translate(624 0)">
+      <text class="module blue" y="272">会话与任务状态</text>
+      <text y="304">多轮历史 · 槽位管理</text>
+      <text y="333">卡片确认 · 状态机</text>
+      <text class="module blue" y="397">业务技能</text>
+      <text y="429">选购 · 退款 · 工位报修</text>
+      <text y="458">工具白名单 · MCP 客户端</text>
+    </g>
+    <path fill="#edf3ff" d="M350 483H850V598Q850 611 837 611H363Q350 611 350 598Z"/>
+    <text class="module" x="375" y="515">执行策略</text>
+    <path stroke="#c4d6f3" d="M474 531V593M600 531V593M726 531V593"/>
+    <g text-anchor="middle">
+      <text class="module blue" x="412" y="553">闲聊</text>
+      <text x="412" y="583">直连模型</text>
+      <text class="module blue" x="537" y="553">知识</text>
+      <text x="537" y="583">检索增强</text>
+      <text class="module blue" x="663" y="553">工具</text>
+      <text x="663" y="583">ReAct</text>
+      <text class="module blue" x="788" y="553">混合</text>
+      <text x="788" y="583">可选 DAG</text>
+    </g>
+  </g>
+
+  <!-- Knowledge operations and the shared knowledge / memory stores -->
+  <g id="knowledge">
+    <rect x="24" y="24" width="251" height="88" rx="12" fill="#e5f5f1" stroke="#92cdbf"/>
+    <g class="icon" stroke="#137469">
+      <rect x="47" y="53" width="35" height="30" rx="4"/>
+      <path d="M47 62h35M58 62v21m7-14h10m-10 7h6"/>
+    </g>
+    <text class="title teal" x="100" y="60">知识运营台</text>
+    <text class="name teal" x="100" y="90">vault-web</text>
+    <rect x="24" y="168" width="251" height="138" rx="12" fill="#fff" stroke="#92cdbf"/>
+    <text class="title teal" x="46" y="208">运营服务</text>
+    <text class="name teal" x="253" y="208" text-anchor="end">vault</text>
+    <text x="46" y="248">文档上传 · 试检索</text>
+    <text x="46" y="278">记忆补录与删除</text>
+    <rect x="24" y="372" width="251" height="240" rx="12" fill="#e5f5f1" stroke="#92cdbf"/>
+    <text class="title teal" x="46" y="412">百炼知识与记忆</text>
+    <path stroke="#b2dcd2" d="M46 431H253M46 516H253"/>
+    <text class="module teal" x="46" y="465">文档知识库</text>
+    <text x="46" y="494">FAQ · 手册 · 业务规则</text>
+    <text class="module teal" x="46" y="550">用户记忆库</text>
+    <text x="46" y="580">跨会话的个人记忆</text>
+  </g>
+
+  <!-- Model inference and business execution are distinct capabilities -->
+  <g id="model">
+    <rect x="925" y="24" width="251" height="88" rx="12" fill="#f1edff" stroke="#bfb0e7"/>
+    <path class="icon" stroke="#7146ae" d="M965 48Q966 65 982 68Q966 71 965 88Q963 71 948 68Q963 65 965 48ZM981 44v12m-6-6h12"/>
+    <text x="999" y="60" class="title" style="fill:#603ca1">模型服务</text>
+    <text x="999" y="90">OpenAI 兼容接口</text>
+  </g>
+  <g id="business">
+    <rect x="925" y="254" width="251" height="160" rx="12" fill="#fff7e9" stroke="#e6bd85"/>
+    <text class="title amber" x="947" y="293">工具服务</text>
+    <text class="name amber" x="1154" y="293" text-anchor="end">limbs</text>
+    <text x="947" y="330">Spring AI MCP Server</text>
+    <text x="947" y="361">工位报修 · 退款模拟</text>
+    <text x="947" y="392">商品售卖适配</text>
+    <rect x="925" y="476" width="251" height="136" rx="12" fill="#fff7e9" stroke="#e6bd85"/>
+    <text class="title amber" x="947" y="514">售卖业务</text>
+    <text class="name amber" x="1154" y="514" text-anchor="end">reality</text>
+    <text x="947" y="552">SuperVipService</text>
+    <text x="947" y="583">预估 · 下单 · 确认支付</text>
+  </g>
+
+  <!-- Shared infrastructure, not a request path -->
+  <g id="foundation">
+    <rect x="24" y="644" width="1152" height="92" rx="12" fill="#e9eef5"/>
+    <path stroke="#c3d0e0" d="M486 662V718M824 662V718"/>
+    <g class="icon" stroke="#516985">
+      <ellipse cx="69" cy="678" rx="17" ry="6"/>
+      <path d="M52 678v23c0 9 34 9 34 0v-23M52 690c0 9 34 9 34 0"/>
+      <path d="M534 683v9m-14 7v-7h28v7M528 673h12v10h-12zM514 699h12v10h-12zM542 699h12v10h-12z"/>
+      <path d="M850 691h9l6-15 10 29 7-14h9"/>
+    </g>
+    <text class="module" x="108" y="684">MySQL · 数据存储</text>
+    <text x="108" y="714">鉴权与会话 · 文档元数据 · 售卖数据</text>
+    <text class="module" x="576" y="684">Nacos · 注册与发现</text>
+    <text x="576" y="714">limbs 与 reality</text>
+    <text class="module" x="910" y="684">Trace ID · 请求追踪</text>
+    <text x="910" y="714">对话 · 模型 · 工具日志</text>
+  </g>
+</svg>
