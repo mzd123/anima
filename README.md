@@ -76,4 +76,6 @@ Windows 下也可在各子目录按各自 `AGENTS.md` 用 venv / `mvn` / `npm` �
 |------|------|
 | [AGENTS.md](./AGENTS.md) | 架构边界与命令（AI / 协作入口） |
 | [docs/harness-engineering.md](docs/harness-engineering.md) | Harness 工程说明 |
+| [docs/async-mcp-task-v1.md](docs/async-mcp-task-v1.md) | 异步 MCP 任务方案 v1 与问题 |
+| [docs/async-mcp-task-v2.md](docs/async-mcp-task-v2.md) | 异步 MCP 任务方案 v2 |
 | `openspec/specs/` | 跨工程产品规格 |

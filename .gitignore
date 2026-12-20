@@ -16,6 +16,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .coverage
+.tmp/
 *.log
 **/logs/*.log
 **/logs/*.log.gz
