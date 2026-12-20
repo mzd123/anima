@@ -87,4 +87,5 @@ make reset-appeal-demo
 | [docs/async-mcp-task-v1.md](docs/async-mcp-task-v1.md) | 异步 MCP 任务方案 v1 与问题 |
 | [docs/async-mcp-task-v2.md](docs/async-mcp-task-v2.md) | 异步 MCP 任务方案 v2 |
 | [docs/async-mcp-task-v3.md](docs/async-mcp-task-v3.md) | 异步 MCP 任务方案 v3（高并发长任务） |
+| [docs/trip-appeal-case.md](docs/trip-appeal-case.md) | 按 v2 落地司机发起行程判责申诉 |
 | `openspec/specs/` | 跨工程产品规格 |

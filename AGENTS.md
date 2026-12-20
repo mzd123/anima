@@ -75,3 +75,4 @@ vault-web → vault → 百炼（运营上传/试检索）
 | `vault-web/AGENTS.md` | 运营前端 |
 | `openspec/specs/product-purchase/spec.md` | 商品售卖规格 |
 | `openspec/specs/trip-appeal/spec.md` | 行程判责申诉（异步审核） |
+| `docs/trip-appeal-case.md` | 按 v2 落地司机发起行程判责申诉 |
