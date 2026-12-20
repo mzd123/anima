@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.anima.reality.mapper.TripAppealMapper">
+
+  <insert id="insertSubmitted">
+    INSERT INTO trip_appeal (
+      apply_id, trip_id, driver_no, userid, reason, status, task_id
+    ) VALUES (
+      #{applyId}, #{tripId}, #{driverNo}, #{userid}, #{reason}, 'submitted', #{taskId}
+    )
+  </insert>
+
+  <select id="findById" resultType="com.anima.reality.repo.model.TripAppealRow">
+    SELECT apply_id, trip_id, driver_no, userid, reason, status,
+           result_amount, result_message, fail_reason, task_id
+      FROM trip_appeal
+     WHERE apply_id = #{applyId}
+  </select>
+
+  <select id="findByTripId" resultType="com.anima.reality.repo.model.TripAppealRow">
+    SELECT apply_id, trip_id, driver_no, userid, reason, status,
+           result_amount, result_message, fail_reason, task_id
+      FROM trip_appeal
+     WHERE trip_id = #{tripId}
+  </select>
+
+  <select id="findOpenByDriver" resultType="com.anima.reality.repo.model.TripAppealRow">
+    SELECT apply_id, trip_id, driver_no, userid, reason, status,
+           result_amount, result_message, fail_reason, task_id
+      FROM trip_appeal
+     WHERE driver_no = #{driverNo}
+       AND status IN ('submitted', 'reviewing')
+     ORDER BY created_at DESC
+     LIMIT 1
+  </select>
+
+  <update id="markReviewing">
+    UPDATE trip_appeal
+       SET status = 'reviewing'
+     WHERE apply_id = #{applyId}
+       AND status IN ('submitted', 'reviewing')
+  </update>
+
+  <update id="markApproved">
+    UPDATE trip_appeal
+       SET status = 'approved',
+           result_amount = #{resultAmount},
+           result_message = #{resultMessage},
+           finished_at = NOW()
+     WHERE apply_id = #{applyId}
+       AND status IN ('submitted', 'reviewing')
+  </update>
+
+  <update id="markRejected">
+    UPDATE trip_appeal
+       SET status = 'rejected',
+           result_message = #{resultMessage},
+           finished_at = NOW()
+     WHERE apply_id = #{applyId}
+       AND status IN ('submitted', 'reviewing')
+  </update>
+
+  <update id="markFailed">
+    UPDATE trip_appeal
+       SET status = 'failed',
+           fail_reason = #{failReason},
+           finished_at = NOW()
+     WHERE apply_id = #{applyId}
+       AND status IN ('submitted', 'reviewing')
+  </update>
+</mapper>

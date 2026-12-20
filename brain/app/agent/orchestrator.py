@@ -47,6 +47,7 @@ from app.agent.skill_router import (
     LABEL_CHITCHAT,
     LABEL_KNOWLEDGE,
     LABEL_MIXED,
+    LABEL_APPEAL,
     LABEL_PRODUCT,
     LABEL_REFUND,
     LABEL_WORKPLACE,
@@ -66,6 +67,7 @@ _TOOL_ALLOW: dict[str, set[str]] = {
     LABEL_REFUND: {"refund"},
     LABEL_WORKPLACE: {"workplaceRepair", "workplace_repair"},
     LABEL_PRODUCT: {"productPurchase", "product_purchase"},
+    LABEL_APPEAL: {"tripAppeal", "trip_appeal"},
 }
 
 # 各竖线的 system 人设（≈ 不同 Handler 的固定说明文案）
@@ -77,6 +79,7 @@ KNOWLEDGE_PROMPT = """你是 Anima 知识问答助手。本轮只依据已注入
 TOOL_PROMPT = """你是 Anima 工具技能助手。本轮在指定工具子集内用 ReAct 完成业务动作。
 缺业务必填参数（如报修资产）时先向用户澄清；但下列情况禁止反问、必须直接调工具：
 - 买超级版/买卡：立刻调用 productPurchase(action=start)；司机编号由服务端自动注入，禁止向用户索要编号或任何环境变量名。
+- 行程判责申诉：立刻调用 tripAppeal(action=start)；这是发起申诉并等待平台自动审核，禁止改成查询，禁止向用户索要司机编号。
 退款：用户说「我想退款」→ 只调 refund(action=start) 一次；若返回 need_confirm_latest，立刻停等用户点卡/回「是」，本轮禁止再调 confirm/start。
 禁止编造工具未返回的事实。工具返回 JSON 时：对用户说话即可；卡片类 UI 已由前端渲染时，只一句引导。
 工具返回后只追加本轮新结果，禁止把已写过的知识/政策段落再写一遍。"""
@@ -298,7 +301,7 @@ def _route_from_lane_intent(lane: LaneDecision, fine: IntentDecision) -> RoutePl
         primary = LABEL_KNOWLEDGE
     else:
         tool_label = INTENT_TO_LABEL.get(fine.intent, "")
-        if tool_label in (LABEL_REFUND, LABEL_PRODUCT, LABEL_WORKPLACE):
+        if tool_label in (LABEL_REFUND, LABEL_PRODUCT, LABEL_WORKPLACE, LABEL_APPEAL):
             labels = [tool_label]
             primary = tool_label
         else:
@@ -328,7 +331,37 @@ def _route_from_lane_intent(lane: LaneDecision, fine: IntentDecision) -> RoutePl
     return route
 
 
-def _fail_open_lane() -> LaneDecision:
+def _looks_like_appeal(text: str) -> bool:
+    import re
+
+    return bool(re.search(r"申诉|违约金|取消费|判责|扣费不服", text or ""))
+
+
+def _looks_like_appeal_action(text: str) -> bool:
+    """真正要发起申诉，而不是问违约金规则/流程。"""
+    t = text or ""
+    if re.search(r"怎么|如何|什么是|政策|规则|流程|为什么|手册", t) and not re.search(
+        r"帮我|给我申诉|我要申诉|申请申诉", t
+    ):
+        return False
+    if re.search(r"申诉|扣费不服", t):
+        return True
+    return bool(
+        re.search(
+            r"(违约金|取消费|判责).*(帮我|不服|不认可|申请)|(帮我|不服|不认可|申请).*(违约金|取消费|判责)",
+            t,
+        )
+    )
+
+
+def _fail_open_lane(text: str = "") -> LaneDecision:
+    if _looks_like_appeal_action(text):
+        return LaneDecision(
+            lane="tool",
+            reason="粗分失败，命中行程申诉关键词，兜底工具竖线",
+            confidence=0.4,
+            decided_by="fail_open",
+        )
     return LaneDecision(
         lane="chitchat",
         reason="粗分失败，兜底闲聊",
@@ -337,9 +370,11 @@ def _fail_open_lane() -> LaneDecision:
     )
 
 
-def _fail_open_fine(lane: LaneDecision) -> IntentDecision:
+def _fail_open_fine(lane: LaneDecision, text: str = "") -> IntentDecision:
     """细意图失败时按竖线兜底，不再回退旧 skill_router。"""
-    if lane.lane == "knowledge":
+    if _looks_like_appeal_action(text) and lane.lane in ("tool", "mixed", "knowledge"):
+        intent, need_kb = "appeal", lane.lane == "mixed"
+    elif lane.lane == "knowledge":
         intent, need_kb = "knowledge", True
     elif lane.lane in ("tool", "mixed"):
         # 无法可靠细分技能时走知识，避免误开工具
@@ -419,7 +454,7 @@ def _run_intent_pipeline(
     lane_fail = lane is None
     if lane is None:
         logger.warning("[意图管线] 粗分竖线失败，兜底闲聊 | 当前句=%r", (curr or "")[:80])
-        lane = _fail_open_lane()
+        lane = _fail_open_lane(curr)
     logger.info(
         "[意图管线] 粗分竖线完成 | 竖线=%s | conf=%.2f | reason=%s | fail_open=%s",
         lane.lane,
@@ -428,6 +463,15 @@ def _run_intent_pipeline(
         lane_fail,
     )
     pt.notify(on_progress, pt.end_lane(lane, fail_open=lane_fail))
+
+    if _looks_like_appeal_action(curr) and lane.lane in ("chitchat", "knowledge"):
+        logger.info("[意图管线] 命中行程申诉关键词，竖线纠正为 tool | 原竖线=%s", lane.lane)
+        lane = LaneDecision(
+            lane="tool",
+            reason="appeal_kw override",
+            confidence=max(lane.confidence, 0.8),
+            decided_by="rules",
+        )
 
     # 3) 细意图
     if lane.lane == "chitchat":
@@ -461,7 +505,11 @@ def _run_intent_pipeline(
                 lane.lane,
                 (curr or "")[:80],
             )
-            fine = _fail_open_fine(lane)
+            fine = _fail_open_fine(lane, curr)
+        if _looks_like_appeal_action(curr) and fine.intent != "appeal":
+            logger.info("[意图管线] 命中行程申诉关键词，细意图纠正为 appeal | 原intent=%s", fine.intent)
+            fine.intent = "appeal"
+            fine.reason = (fine.reason or "") + ";appeal_kw override"
         logger.info(
             "[意图管线] 细意图完成 | intent=%s | 关系=%s | 是否转移=%s | 需要知识=%s | reason=%s | fail_open=%s",
             fine.intent,
@@ -489,7 +537,7 @@ def _run_intent_pipeline(
         left_tool = True
     elif prev and fine.intent in ("knowledge", "chitchat"):
         left_tool = True
-    elif prev and fine.intent in ("refund", "product", "workplace") and fine.intent != prev.intent:
+    elif prev and fine.intent in ("refund", "product", "workplace", "appeal") and fine.intent != prev.intent:
         left_tool = True
 
     if left_tool:
@@ -504,7 +552,7 @@ def _run_intent_pipeline(
     elif pending and fine.relation in ("continuation", "entity_switch", "new"):
         # 续聊应锁在同一技能；细意图和 pending 对不上则以细意图为准
         tool_label = INTENT_TO_LABEL.get(fine.intent)
-        if tool_label and pending != tool_label and fine.intent in ("refund", "product", "workplace"):
+        if tool_label and pending != tool_label and fine.intent in ("refund", "product", "workplace", "appeal"):
             logger.info(
                 "[状态机] 细意图与 pending 不一致，清理旧 pending | pending=%s | 细意图标签=%s",
                 pending,
@@ -804,6 +852,16 @@ def plan_turn(
             "再立刻 productPurchase(action=start)，不要先口头澄清。\n"
         )
         logger.info("[编排] 已注入商品售卖约束（禁问司机号，直接 start）")
+
+    if LABEL_APPEAL in set(route.labels) | {route.primary} or "tripAppeal" in allowed:
+        system_prompt += (
+            "\n\n# 行程申诉约束\n"
+            "- 这是发起申诉，不是查询已有申诉结果。\n"
+            "- 先调 trip_appeal 加载手册（若尚未加载），再立刻 tripAppeal(action=start)。\n"
+            "- 司机编号由服务端自动注入，禁止向用户索要。\n"
+            "- 工具返回前平台仍在自动审核；不要把处理中说成已通过。\n"
+        )
+        logger.info("[编排] 已注入行程申诉约束（发起申诉并等待审核）")
 
     try:
         from app.agent.product_skill import product_flow_hint

@@ -18,6 +18,7 @@ Anima 是一个智能问答 Agent 单体仓库（拟人隐喻）：
 |------|------|
 | `make setup` | 初始化各端依赖 |
 | `make run-mysql` | 启动 MySQL 8.0 并建 anima 库表 |
+| `make reset-appeal-demo` | 演示前重置行程申诉种子数据 |
 | `make run-nacos` | 启动 Nacos (:8848) |
 | `make run-reality` | 启动 reality Dubbo Provider (:8082 / :20880) |
 | `make run-brain` | 启动大脑 (:8000) |
@@ -73,3 +74,4 @@ vault-web → vault → 百炼（运营上传/试检索）
 | `vault/AGENTS.md` | 知识运营 API |
 | `vault-web/AGENTS.md` | 运营前端 |
 | `openspec/specs/product-purchase/spec.md` | 商品售卖规格 |
+| `openspec/specs/trip-appeal/spec.md` | 行程判责申诉（异步审核） |

@@ -14,6 +14,7 @@ def test_discover_workplace_repair_skill():
     names = {s.name for s in skills}
     assert "workplace-repair" in names
     assert "product-purchase" in names
+    assert "trip-appeal" in names
     wr = next(s for s in skills if s.name == "workplace-repair")
     assert "报修" in wr.description or "工位" in wr.description
     assert "workplaceRepair" in wr.body
@@ -28,6 +29,7 @@ def test_md_skill_tools_registered():
     names = {t.name for t in tools}
     assert "workplace_repair" in names
     assert "product_purchase" in names
+    assert "trip_appeal" in names
     assert "submitWorkplaceTicket" not in names
     activate = next(t for t in tools if t.name == "workplace_repair")
     text = activate.invoke({"note": "显示器黑屏"})
@@ -45,6 +47,10 @@ def test_code_skill_workplace_repair_on_menu():
     assert "workplace_repair" in menu
     assert "productPurchase" in menu
     assert "product_purchase" in menu
+    assert "tripAppeal" in menu
+    assert "trip_appeal" in menu
+    assert "mcp_submitTripAppeal" not in menu
+    assert "mcp_getAsyncTask" not in menu
     assert "mcp_createRepairTicket" not in menu
     assert "mcp_estimateProduct" not in menu
 

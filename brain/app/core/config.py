@@ -92,6 +92,9 @@ class Settings(BaseSettings):
     slot_guard_enabled: bool = True
     # 商品售卖试调司机号（与环境变量 LIMBS_TEST_DRIVER_NO 同义；勿把名字暴露给用户）
     limbs_test_driver_no: str = ""
+    # v2 异步任务：brain 内部轮询间隔 / 本轮最长等待
+    async_poll_interval_seconds: int = 10
+    async_wait_timeout_seconds: int = 300
 
     # --- 原生记忆库（按 userid UUID 隔离的个人事实）---
     bailian_memory_api_key: str = ""  # 记忆库专用 sk-；不要和知识库 Key 混用

@@ -1,15 +1,18 @@
-.PHONY: setup run-brain run-limbs run-senses run-vault run-vault-web run-mysql run-nacos run-reality lint test verify help
+.PHONY: setup run-brain run-limbs run-senses run-vault run-vault-web run-mysql run-nacos run-reality reset-appeal-demo lint test verify help
 
 ROOT := $(shell pwd)
 
 help:
-	@echo "Anima targets: setup | run-mysql | run-nacos | run-reality | run-brain | run-limbs | run-senses | run-vault | run-vault-web | lint | test | verify"
+	@echo "Anima targets: setup | run-mysql | run-nacos | run-reality | run-brain | run-limbs | run-senses | run-vault | run-vault-web | reset-appeal-demo | lint | test | verify"
 
 setup:
 	@bash harness/scripts/setup-env.sh
 
 run-mysql:
 	@bash harness/scripts/start-mysql.sh
+
+reset-appeal-demo:
+	@bash harness/scripts/reset-trip-appeal-demo.sh
 
 run-nacos:
 	@bash harness/scripts/start-nacos.sh

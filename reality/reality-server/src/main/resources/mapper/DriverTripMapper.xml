@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.anima.reality.mapper.DriverTripMapper">
+
+  <select id="findById" resultType="com.anima.reality.repo.model.DriverTripRow">
+    SELECT trip_id, driver_no, start_addr, end_addr, fare,
+           penalty_amount, penalty_reason, status, finished_at
+      FROM driver_trip
+     WHERE trip_id = #{tripId}
+  </select>
+
+  <select id="findLatestAppealable" resultType="com.anima.reality.repo.model.DriverTripRow">
+    SELECT trip_id, driver_no, start_addr, end_addr, fare,
+           penalty_amount, penalty_reason, status, finished_at
+      FROM driver_trip
+     WHERE driver_no = #{driverNo}
+       AND status = 'completed'
+       AND penalty_amount &gt; 0
+     ORDER BY finished_at DESC
+     LIMIT 1
+  </select>
+
+  <select id="findAppealing" resultType="com.anima.reality.repo.model.DriverTripRow">
+    SELECT trip_id, driver_no, start_addr, end_addr, fare,
+           penalty_amount, penalty_reason, status, finished_at
+      FROM driver_trip
+     WHERE driver_no = #{driverNo}
+       AND status = 'appealing'
+     ORDER BY updated_at DESC
+     LIMIT 1
+  </select>
+
+  <update id="markStatus">
+    UPDATE driver_trip
+       SET status = #{toStatus}
+     WHERE trip_id = #{tripId}
+       AND status = #{fromStatus}
+  </update>
+</mapper>

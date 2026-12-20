@@ -29,6 +29,7 @@ public class ToolRestController {
     private final CaseFixtureTools caseFixtureTools;
     private final WorkplaceRepairTools workplaceRepairTools;
     private final ProductPurchaseTools productPurchaseTools;
+    private final TripAppealTools tripAppealTools;
     private final ObjectMapper objectMapper;
 
     public ToolRestController(
@@ -36,11 +37,13 @@ public class ToolRestController {
             CaseFixtureTools caseFixtureTools,
             WorkplaceRepairTools workplaceRepairTools,
             ProductPurchaseTools productPurchaseTools,
+            TripAppealTools tripAppealTools,
             ObjectMapper objectMapper) {
         this.knowledgeTools = knowledgeTools;
         this.caseFixtureTools = caseFixtureTools;
         this.workplaceRepairTools = workplaceRepairTools;
         this.productPurchaseTools = productPurchaseTools;
+        this.tripAppealTools = tripAppealTools;
         this.objectMapper = objectMapper;
     }
 
@@ -71,7 +74,9 @@ public class ToolRestController {
                         tool("assignEngineer", "按报修单派工。返回工程师工号。"),
                         tool("estimateProduct", "超级版预估。必传 driverNo。返回 skus（含 applyOrderToken）。"),
                         tool("createProductOrder", "超级版下单。传 driverNo + skuJson（预估单项）。"),
-                        tool("confirmProductPay", "超级版支付。传下单返回的 orderId。")
+                        tool("confirmProductPay", "超级版支付。传下单返回的 orderId。"),
+                        tool("submitTripAppeal", "发起行程判责申诉。必传 driverNo。立刻返回 taskId。"),
+                        tool("getAsyncTask", "查询异步任务进度。传 taskId。只读，立刻返回。")
                 )
         );
     }
@@ -128,6 +133,12 @@ public class ToolRestController {
                     skuJsonBody(node),
                     text(node, "skuId"));
             case "confirmProductPay" -> productPurchaseTools.confirmProductPay(text(node, "orderId"));
+            case "submitTripAppeal" -> tripAppealTools.submitTripAppeal(
+                    longOrNull(node, "driverNo"),
+                    text(node, "userid"),
+                    text(node, "tripId"),
+                    text(node, "reason"));
+            case "getAsyncTask" -> tripAppealTools.getAsyncTask(text(node, "taskId"));
             default -> null;
         };
     }

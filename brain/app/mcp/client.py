@@ -66,7 +66,7 @@ logger = logging.getLogger("brain.mcp")
 T = TypeVar("T")
 
 # 单线程池给「已在事件循环里」的调用跑独立 asyncio.run，避免嵌套 loop 炸掉
-_ASYNC_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="mcp-http")
+_ASYNC_POOL = ThreadPoolExecutor(max_workers=16, thread_name_prefix="mcp-http")
 
 
 # ---------- 入参 schema（≈ OpenAPI 字段说明，给模型 function-calling 填参用）----------

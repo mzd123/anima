@@ -33,6 +33,8 @@ app/
 编排对齐：轻清洗/指代 → 硬路由(+任务依赖) → 分竖线（闲聊/知识直连；工具 ReAct；混合 DAG：知识→工具→融合）→ 生成。
 详见 `app/agent/orchestrator.py`。
 
+行程判责申诉：外层只调 `tripAppeal`；内部 `submitTripAppeal` 后按 v2 轮询 `getAsyncTask`，审核进度以 reality 为准。`async_job` 只记本轮等待。
+
 ## 运行
 
 ```bash

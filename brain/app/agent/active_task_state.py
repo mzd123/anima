@@ -10,7 +10,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.agent.skill_router import LABEL_PRODUCT, LABEL_REFUND, LABEL_WORKPLACE
+from app.agent.skill_router import LABEL_APPEAL, LABEL_PRODUCT, LABEL_REFUND, LABEL_WORKPLACE
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +19,7 @@ INTENT_TO_LABEL = {
     "refund": LABEL_REFUND,
     "product": LABEL_PRODUCT,
     "workplace": LABEL_WORKPLACE,
+    "appeal": LABEL_APPEAL,
     "knowledge": "knowledge",
     "chitchat": "chitchat",
 }
@@ -27,6 +28,7 @@ LABEL_TO_INTENT = {
     LABEL_REFUND: "refund",
     LABEL_PRODUCT: "product",
     LABEL_WORKPLACE: "workplace",
+    LABEL_APPEAL: "appeal",
 }
 
 

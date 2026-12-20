@@ -18,6 +18,10 @@ TOOL_ALIASES: dict[str, str] = {
     # 商品售卖
     "product_purchase": "加载商品售卖手册",
     "productPurchase": "推进商品购买流程",
+    "trip_appeal": "加载行程申诉手册",
+    "tripAppeal": "发起行程判责申诉",
+    "submitTripAppeal": "提交行程申诉",
+    "getAsyncTask": "查询异步任务进度",
     # 退款
     "refund": "推进退款流程",
     "getLatestOrder": "查询最近订单",

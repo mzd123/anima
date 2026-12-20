@@ -162,8 +162,8 @@ def collect_tools() -> list[Any]:
       1. HTTP_TOOLS           — 本地 httpx（httpbin 等）
       2. MCP mcp_*（过滤后）  — limbs；夹具进 INTERNAL_MCP_TOOLS 黑名单
       3. SKILL_TOOLS          — 代码型 refund / askCompetitor / …
-      4. workplaceRepair / productPurchase — 状态机（MCP 内部用）
-      5. build_md_skill_tools — 文档型激活工具（workplace_repair / product_purchase）
+      4. workplaceRepair / productPurchase / tripAppeal — 状态机（MCP 内部用）
+      5. build_md_skill_tools — 文档型激活工具（workplace_repair / product_purchase / trip_appeal）
 
     文档型「加载 vs 使用」成对出现：
       加载：下划线 *_repair / product_purchase（md）→ 返回 SKILL.md
@@ -174,6 +174,7 @@ def collect_tools() -> list[Any]:
     from app.agent.md_skills import build_md_skill_tools
     from app.agent.product_skill import product_purchase
     from app.agent.skills import INTERNAL_MCP_TOOLS, SKILL_TOOLS
+    from app.agent.trip_appeal_skill import trip_appeal
     from app.agent.workplace_skill import workplace_repair
 
     # --- 1) 本地 HTTP 演示工具 ---
@@ -194,6 +195,7 @@ def collect_tools() -> list[Any]:
     # --- 4) 状态机「使用」入口（驼峰）---
     tools.append(workplace_repair)
     tools.append(product_purchase)
+    tools.append(trip_appeal)
 
     # --- 5) 文档型「加载」入口（下划线）：扫 SKILL.md ---
     tools.extend(build_md_skill_tools())
@@ -489,7 +491,13 @@ class AnimaAgent:
         from app.agent.orchestrator import build_messages, filter_tools
 
         sid = ensure_session_id(session_id, userid)
+        from app.agent.skills import set_current_session_id
+        from app.agent.trip_appeal_skill import set_current_turn_id, set_current_userid
+
+        set_current_session_id(sid)
+        set_current_userid(userid)
         turn_id = uuid.uuid4().hex
+        set_current_turn_id(turn_id)
         started = time.time()
         prompt_tokens = 0
         completion_tokens = 0
@@ -856,7 +864,11 @@ async def astream_chat(
     agent = get_agent()  # 拿单例大脑（LLM + 工具图）
     sid = ensure_session_id(session_id, userid)  # 有旧会话且未过期就续上，否则新建
     set_current_session_id(sid)  # 挂到「当前会话」，工具里读 pending 用；别信模型瞎填的 id
+    from app.agent.trip_appeal_skill import set_current_turn_id, set_current_userid
+
+    set_current_userid(userid)
     turn_id = uuid.uuid4().hex  # 本轮流水号，落库问答两行共用
+    set_current_turn_id(turn_id)
     started = time.time()
     cfg = _run_config()  # 图怎么跑：最多 25 步 + 打 IO 日志
     nested_token = begin_nested_trace()  # 打开子工具轨迹队列，finally 里必须关掉

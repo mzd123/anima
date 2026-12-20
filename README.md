@@ -1,6 +1,6 @@
 # Anima
 
-Anima 是一个能回答知识问题、办理商品选购和工位报修的对话智能体。仓库包含面向用户的对话系统和独立的知识运营台。
+Anima 是一个能回答知识问题、办理商品选购、工位报修和行程判责申诉的对话智能体。仓库包含面向用户的对话系统和独立的知识运营台。
 
 ## 系统架构
 
@@ -8,7 +8,7 @@ Anima 是一个能回答知识问题、办理商品选购和工位报修的对�
 
 - **对话决策**：`senses` 只接入 `brain`。[编排器](brain/app/agent/orchestrator.py)选择闲聊、知识、工具或混合策略。只有工具和混合任务使用 ReAct；命中[卡片确认](brain/app/agent/service.py)时，技能直接处理，不再请求模型。
 - **知识与记忆**：`vault-web` 只接入 `vault`。运营人员维护百炼中的文档与用户记忆，`brain` 在对话时[检索并注入上下文](brain/app/agent/context_inject.py)，对话结束后异步写入记忆。运营服务不参与在线问答。
-- **业务执行**：`limbs` 通过 MCP 提供工具。工位报修和退款使用本地模拟数据；商品售卖通过 Dubbo 访问 `reality`，接口定义在 [reality-api](reality/reality-api/)，实现在 [reality-server](reality/reality-server/)。跨工程规格见 [OpenSpec](openspec/specs/)。
+- **业务执行**：`limbs` 通过 MCP 提供工具。工位报修和退款使用本地模拟数据；商品售卖与行程申诉通过 Dubbo 访问 `reality`，接口定义在 [reality-api](reality/reality-api/)，实现在 [reality-server](reality/reality-server/)。申诉提交后由 reality 异步自动审核。跨工程规格见 [OpenSpec](openspec/specs/)。
 
 ## 工程一览
 
@@ -53,6 +53,14 @@ make verify    # 冒烟：健康检查链路
 
 Windows 下也可在各子目录按各自 `AGENTS.md` 用 venv / `mvn` / `npm` 前台启动；对话联调至少需要 **MySQL + Nacos + reality + limbs + brain + senses**。
 
+演示行程申诉前重置数据（种子行程申诉过后会变成不可再申）：
+
+```bash
+make reset-appeal-demo
+# Windows:
+# powershell -ExecutionPolicy Bypass -File harness/scripts/reset-trip-appeal-demo.ps1
+```
+
 ## 配置
 
 - `brain/.env.example` → 复制为 `brain/.env`（LLM、MCP、百炼、库表等）
@@ -78,4 +86,5 @@ Windows 下也可在各子目录按各自 `AGENTS.md` 用 venv / `mvn` / `npm` �
 | [docs/harness-engineering.md](docs/harness-engineering.md) | Harness 工程说明 |
 | [docs/async-mcp-task-v1.md](docs/async-mcp-task-v1.md) | 异步 MCP 任务方案 v1 与问题 |
 | [docs/async-mcp-task-v2.md](docs/async-mcp-task-v2.md) | 异步 MCP 任务方案 v2 |
+| [docs/async-mcp-task-v3.md](docs/async-mcp-task-v3.md) | 异步 MCP 任务方案 v3（高并发长任务） |
 | `openspec/specs/` | 跨工程产品规格 |

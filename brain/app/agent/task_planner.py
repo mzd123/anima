@@ -19,6 +19,7 @@ from typing import Any
 from app.agent.skill_router import (
     LABEL_KNOWLEDGE,
     LABEL_MIXED,
+    LABEL_APPEAL,
     LABEL_PRODUCT,
     LABEL_REFUND,
     LABEL_WORKPLACE,
@@ -113,6 +114,7 @@ def build_task_plan(message: str, route: RoutePlan) -> RoutePlan:
             LABEL_REFUND: "处理退款相关动作（缺参先澄清）",
             LABEL_WORKPLACE: "处理工位报修流程（缺参先澄清）",
             LABEL_PRODUCT: "处理买卡/超级版流程（缺参先澄清）",
+            LABEL_APPEAL: "发起行程判责申诉并等待平台自动审核结果",
         }.get(lab, "调用对应工具技能")
         tasks.append(
             {

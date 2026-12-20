@@ -62,6 +62,9 @@ INTERNAL_MCP_TOOLS = frozenset(
         "mcp_estimateProduct",
         "mcp_createProductOrder",
         "mcp_confirmProductPay",
+        # 行程申诉：submit/getTask 只给 tripAppeal 内部等待，不进模型菜单
+        "mcp_submitTripAppeal",
+        "mcp_getAsyncTask",
     }
 )
 

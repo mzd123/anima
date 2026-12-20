@@ -6,20 +6,22 @@
 reality/
   reality-api/     # Dubbo 契约 + DTO（limbs 依赖）
   reality-server/  # Provider，JDBC + Nacos
-  sql/schema.sql   # 超级版表结构与种子 SKU
+  sql/schema.sql   # 超级版 + 行程申诉表结构与种子
 ```
 
 ## 职责
 
 - 应用名：`reality`
 - 注册中心：Nacos（不用 ZooKeeper）
-- 数据：MySQL `anima` + MyBatis（`vip_sku` / `vip_order` / `vip_driver_active`）
-- 当前能力：超级版 `SuperVipService`（预估 / 下单 / 支付），出参为 DTO
+- 数据：MySQL `anima` + MyBatis（`vip_*`，以及 `driver_trip` / `trip_appeal` / `async_task` / `async_task_event`）
+- 当前能力：超级版 `SuperVipService`（预估 / 下单 / 支付）；行程申诉 `AppealService`（发起申诉 / 查任务进度）。审核在 reality 后台 sleep 模拟，出参为 DTO
 
 ## 运行
 
 ```bash
 make run-mysql    # 会应用 reality/sql/schema.sql
+# 演示前重置申诉数据：make reset-appeal-demo
+# Windows：powershell -ExecutionPolicy Bypass -File harness/scripts/reset-trip-appeal-demo.ps1
 make run-nacos
 cp -n reality/.env.example reality/.env
 make run-reality

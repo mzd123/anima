@@ -101,7 +101,7 @@
                   {{
                     seg.kind === 'thinking'
                       ? thinkingTitle(m.trace, si)
-                      : actionTitle(seg)
+                      : actionTitle(seg, isTraceSegStreaming(i, m.trace, si))
                   }}
                 </span>
                 <span
@@ -490,9 +490,14 @@ function thinkingTitle(trace, segIndex) {
   return n <= 1 ? 'Thought' : `Thought · ${n}`
 }
 
-/** Cursor 风格：Called 1 tool / Called N tools */
-function actionTitle(seg) {
-  const n = (seg?.items || []).length
+/** Cursor 风格：Called 1 tool / Called N tools；流式等待时露出最近一步 */
+function actionTitle(seg, streaming = false) {
+  const items = seg?.items || []
+  const n = items.length
+  if (streaming && n > 0) {
+    const last = String(items[n - 1] || '').trim()
+    if (last) return last
+  }
   if (n <= 0) return 'Tools'
   if (n === 1) return 'Called 1 tool'
   return `Called ${n} tools`
@@ -522,7 +527,7 @@ function traceKey(msgIndex, segIndex) {
 
 function isTraceDetailsOpen(msgIndex, trace, segIndex, seg) {
   if (
-    seg?.kind === 'thinking' &&
+    (seg?.kind === 'thinking' || seg?.kind === 'actions') &&
     isTraceSegStreaming(msgIndex, trace, segIndex)
   ) {
     return true

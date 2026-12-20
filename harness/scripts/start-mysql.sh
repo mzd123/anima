@@ -51,6 +51,14 @@ REALITY_SCHEMA="$ROOT/reality/sql/schema.sql"
 if [[ -f "$REALITY_SCHEMA" ]]; then
   mysql -h 127.0.0.1 -uanima -panima123 anima < "$REALITY_SCHEMA"
 fi
+MIGRATE_APPEAL="$ROOT/reality/sql/migrate_trip_appeal.sql"
+if [[ -f "$MIGRATE_APPEAL" ]]; then
+  mysql -h 127.0.0.1 -uanima -panima123 anima < "$MIGRATE_APPEAL" || true
+fi
+MIGRATE_ASYNC_JOB="$ROOT/brain/sql/migrate_async_job.sql"
+if [[ -f "$MIGRATE_ASYNC_JOB" ]]; then
+  mysql -h 127.0.0.1 -uanima -panima123 anima < "$MIGRATE_ASYNC_JOB" || true
+fi
 MIGRATE_KB="$ROOT/brain/sql/migrate_kb_meta.sql"
 if [[ -f "$MIGRATE_KB" ]]; then
   mysql -h 127.0.0.1 -uanima -panima123 anima < "$MIGRATE_KB" || true

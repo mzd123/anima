@@ -19,6 +19,7 @@ import re
 from dataclasses import dataclass, field
 
 from app.agent.skill_router import (
+    LABEL_APPEAL,
     LABEL_PRODUCT,
     LABEL_REFUND,
     LABEL_WORKPLACE,
@@ -117,6 +118,9 @@ def check_slots(
         if _SKU_RE.search(q):
             present.append("sku_or_plan")
         # 注意：不要把「买超级版」标成缺 sku / 缺司机号，否则模型会反问而不调工具
+        present.append("driver_no_server_side")
+
+    if LABEL_APPEAL in labels:
         present.append("driver_no_server_side")
 
     # --- 低置信 + 强对抗话术 → 建议转人工 ---

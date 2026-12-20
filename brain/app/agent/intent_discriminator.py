@@ -32,7 +32,7 @@ LaneName = Literal["tool", "knowledge", "chitchat", "mixed"]
 RelationName = Literal["new", "continuation", "entity_switch", "intent_shift"]
 
 _LANES = {"tool", "knowledge", "chitchat", "mixed"}
-_TOOL_INTENTS = {"refund", "product", "workplace"}
+_TOOL_INTENTS = {"refund", "product", "workplace", "appeal"}
 _RELATIONS = {"new", "continuation", "entity_switch", "intent_shift"}
 
 
@@ -130,7 +130,7 @@ def classify_lane(
     system = (
         "你是对话竖线分类器。只判断本轮应走哪条竖线，不要回答用户问题。\n"
         "竖线定义：\n"
-        "- tool：需要调用业务工具（退款/买超级版/工位报修）完成动作\n"
+        "- tool：需要调用业务工具（退款/买超级版/工位报修/行程判责申诉）完成动作\n"
         "- knowledge：纯知识/政策/FAQ 问答，不调业务工具\n"
         "- chitchat：闲聊寒暄，无业务\n"
         "- mixed：同一轮既要业务工具又要知识说明\n"
@@ -200,9 +200,9 @@ def discriminate_intent(
     if lane == "knowledge":
         allowed = "knowledge"
     elif lane == "tool":
-        allowed = "refund | product | workplace"
+        allowed = "refund | product | workplace | appeal"
     else:  # mixed
-        allowed = "refund | product | workplace（并可 need_knowledge=true）"
+        allowed = "refund | product | workplace | appeal（并可 need_knowledge=true）"
 
     prev_json = json.dumps(
         prev_state.as_prompt_dict() if prev_state else None,
@@ -227,7 +227,8 @@ def discriminate_intent(
         "1. 先输出 reason，再输出结论字段\n"
         "2. slot_actions 只描述本轮改写所需槽位，不要编造未见过的关键业务主键\n"
         "3. knowledge 竖线 intent 必须为 knowledge；slot_actions 通常为空\n"
-        "4. mixed 时 intent 为工具三选一，且 need_knowledge=true\n"
+        "4. mixed 时 intent 为工具四选一，且 need_knowledge=true\n"
+        "4b. 用户要发起行程申诉/违约金/判责 → intent=appeal；不要标成 refund\n"
         "5. is_shifted 在 intent_shift 时为 true，其余一般为 false\n"
         '6. 只输出 JSON：{"reason":"...","relation":"new|continuation|entity_switch|intent_shift",'
         '"is_shifted":false,"intent":"...","need_knowledge":false,'

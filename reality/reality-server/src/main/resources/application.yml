@@ -27,6 +27,10 @@ dubbo:
   scan:
     base-packages: com.anima.reality.service
 
+reality:
+  appeal:
+    review-sleep-ms: 25000
+
 management:
   endpoints:
     web:

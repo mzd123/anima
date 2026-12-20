@@ -6,6 +6,7 @@
 
 - 暴露 MCP 工具：Streamable HTTP `POST /mcp`
 - 商品售卖经 Dubbo（Nacos）调 **reality** 的 `SuperVipService`
+- 行程申诉经 Dubbo 调 **reality** 的 `AppealService`（`submitTripAppeal` / `getAsyncTask`），limbs 只做短调用代理
 - **不做**对话编排；注册中心为 Nacos，**不用 ZK**
 
 ## 运行

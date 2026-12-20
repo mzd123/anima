@@ -101,6 +101,12 @@ Get-Content $schema -Raw | & $mysql -h 127.0.0.1 -uanima -panima123 --protocol=t
 if (Test-Path $migrateKb) { Get-Content $migrateKb -Raw | & $mysql -h 127.0.0.1 -uanima -panima123 --protocol=tcp 2>&1 | Out-Null }
 if (Test-Path $migrateUserid) { Get-Content $migrateUserid -Raw | & $mysql -h 127.0.0.1 -uanima -panima123 --protocol=tcp 2>&1 | Out-Null }
 if (Test-Path $migrateIdentity) { Get-Content $migrateIdentity -Raw | & $mysql -h 127.0.0.1 -uanima -panima123 --protocol=tcp 2>&1 | Out-Null }
+$realitySchema = Join-Path (Split-Path (Split-Path $sqlDir -Parent) -Parent) "reality\sql\schema.sql"
+$migrateAppeal = Join-Path (Split-Path (Split-Path $sqlDir -Parent) -Parent) "reality\sql\migrate_trip_appeal.sql"
+$migrateAsyncJob = Join-Path $sqlDir "migrate_async_job.sql"
+if (Test-Path $realitySchema) { Get-Content $realitySchema -Raw | & $mysql -h 127.0.0.1 -uanima -panima123 --protocol=tcp 2>&1 | Out-Null }
+if (Test-Path $migrateAppeal) { Get-Content $migrateAppeal -Raw | & $mysql -h 127.0.0.1 -uanima -panima123 --protocol=tcp 2>&1 | Out-Null }
+if (Test-Path $migrateAsyncJob) { Get-Content $migrateAsyncJob -Raw | & $mysql -h 127.0.0.1 -uanima -panima123 --protocol=tcp 2>&1 | Out-Null }
 
 $tables = & $mysql -h 127.0.0.1 -uanima -panima123 --protocol=tcp -e "SHOW TABLES FROM anima;" 2>&1 | Out-String
 Log $tables

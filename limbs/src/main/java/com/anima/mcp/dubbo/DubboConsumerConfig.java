@@ -1,5 +1,6 @@
 package com.anima.mcp.dubbo;
 
+import com.anima.reality.api.AppealService;
 import com.anima.reality.api.SuperVipService;
 import org.apache.dubbo.config.ApplicationConfig;
 import org.apache.dubbo.config.ReferenceConfig;
@@ -14,7 +15,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * 经 Nacos 引用 reality 的 {@link SuperVipService}（不用 ZK）。
+ * 经 Nacos 引用 reality 的 {@link SuperVipService} 与 {@link AppealService}（不用 ZK）。
  */
 @Configuration
 @EnableConfigurationProperties(DubboProperties.class)
@@ -34,8 +35,38 @@ public class DubboConsumerConfig {
 
             RegistryConfig registry = new RegistryConfig(props.registryAddress());
 
-            ReferenceConfig<SuperVipService> reference = new ReferenceConfig<>();
-            reference.setInterface(SuperVipService.class);
+            ReferenceConfig<SuperVipService> vipRef = reference(SuperVipService.class, props, timeout);
+            ReferenceConfig<AppealService> appealRef = reference(AppealService.class, props, timeout);
+
+            log.info("[Dubbo] bootstrap → nacos={} timeoutMs={} version={} group={}",
+                    props.registryAddress(), timeout, props.getVersion(), props.getGroup());
+
+            DubboBootstrap bootstrap = DubboBootstrap.getInstance();
+            bootstrap.application(application)
+                    .registry(registry)
+                    .reference(vipRef)
+                    .reference(appealRef)
+                    .start();
+
+            SuperVipService vipApi = vipRef.get();
+            AppealService appealApi = appealRef.get();
+            log.info("[Dubbo] bootstrap started, SuperVipService + AppealService proxy ready (reality)");
+            return new RealityVipBundle(bootstrap, vipApi, appealApi);
+        }
+
+        @Bean
+        SuperVipService superVipService(RealityVipBundle bundle) {
+            return bundle.vipApi();
+        }
+
+        @Bean
+        AppealService appealService(RealityVipBundle bundle) {
+            return bundle.appealApi();
+        }
+
+        private static <T> ReferenceConfig<T> reference(Class<T> type, DubboProperties props, int timeout) {
+            ReferenceConfig<T> reference = new ReferenceConfig<>();
+            reference.setInterface(type);
             reference.setCheck(false);
             reference.setTimeout(timeout);
             if (props.getVersion() != null && !props.getVersion().isBlank()) {
@@ -44,38 +75,27 @@ public class DubboConsumerConfig {
             if (props.getGroup() != null && !props.getGroup().isBlank()) {
                 reference.setGroup(props.getGroup());
             }
-
-            log.info("[Dubbo] bootstrap → nacos={} timeoutMs={} version={} group={}",
-                    props.registryAddress(), timeout, props.getVersion(), props.getGroup());
-
-            DubboBootstrap bootstrap = DubboBootstrap.getInstance();
-            bootstrap.application(application)
-                    .registry(registry)
-                    .reference(reference)
-                    .start();
-
-            SuperVipService api = reference.get();
-            log.info("[Dubbo] bootstrap started, SuperVipService proxy ready (reality)");
-            return new RealityVipBundle(bootstrap, api);
-        }
-
-        @Bean
-        SuperVipService superVipService(RealityVipBundle bundle) {
-            return bundle.api();
+            return reference;
         }
     }
 
     static final class RealityVipBundle implements DisposableBean {
         private final DubboBootstrap bootstrap;
-        private final SuperVipService api;
+        private final SuperVipService vipApi;
+        private final AppealService appealApi;
 
-        RealityVipBundle(DubboBootstrap bootstrap, SuperVipService api) {
+        RealityVipBundle(DubboBootstrap bootstrap, SuperVipService vipApi, AppealService appealApi) {
             this.bootstrap = bootstrap;
-            this.api = api;
+            this.vipApi = vipApi;
+            this.appealApi = appealApi;
         }
 
-        SuperVipService api() {
-            return api;
+        SuperVipService vipApi() {
+            return vipApi;
+        }
+
+        AppealService appealApi() {
+            return appealApi;
         }
 
         @Override
