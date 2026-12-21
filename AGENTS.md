@@ -76,3 +76,8 @@ vault-web → vault → 百炼（运营上传/试检索）
 | `openspec/specs/product-purchase/spec.md` | 商品售卖规格 |
 | `openspec/specs/trip-appeal/spec.md` | 行程判责申诉（异步审核） |
 | `docs/trip-appeal-case.md` | 按 v2 落地司机发起行程判责申诉 |
+| `docs/prompt-injection.md` | 防止 Prompt 注入方案 |
+| `docs/multi-user-concurrency.md` | 多人同时使用方案 |
+| `docs/stream-resume.md` | 断线续传方案 |
+| `docs/rate-limit.md` | 限流方案 |
+| `docs/evaluation.md` | 评测方案 |
