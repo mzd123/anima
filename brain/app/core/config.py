@@ -96,6 +96,17 @@ class Settings(BaseSettings):
     async_poll_interval_seconds: int = 10
     async_wait_timeout_seconds: int = 300
 
+    # --- 联网检索兜底（Tavily 官方远程 MCP：知识库未命中/低置信时自动触发）---
+    # 总开关：知识库检索不到或低置信时是否开启联网检索
+    web_search_enabled: bool = True
+    # true：无命中或低置信均触发；false：仅完全无命中时触发
+    web_search_on_low_confidence: bool = True
+    web_search_max_results: int = 5
+    web_search_depth: str = "basic"  # basic | advanced
+    tavily_mcp_url: str = "https://mcp.tavily.com/mcp/"
+    # 真实 Key 只放 brain/.env；空或 tvly-xxx 视为未配置
+    tavily_api_key: str = ""
+
     # --- 原生记忆库（按 userid UUID 隔离的个人事实）---
     bailian_memory_api_key: str = ""  # 记忆库专用 sk-；不要和知识库 Key 混用
     bailian_memory_library_id: str = ""  # 控制台记忆库 ID

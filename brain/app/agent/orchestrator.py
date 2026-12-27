@@ -73,8 +73,11 @@ _TOOL_ALLOW: dict[str, set[str]] = {
 # 各竖线的 system 人设（≈ 不同 Handler 的固定说明文案）
 CHITCHAT_PROMPT = """你是 Anima 助手。本轮为闲聊/非业务路径：直接用中文简洁回复，不要调用任何工具。"""
 
-KNOWLEDGE_PROMPT = """你是 Anima 知识问答助手。本轮只依据已注入的「知识库参考/记忆」回答。
-不要调用工具。若出现「低置信」提示，须承认依据不足，禁止编造条款。"""
+KNOWLEDGE_PROMPT = """你是 Anima 知识问答助手。本轮只依据已注入的「知识库参考 / 联网检索参考 / 记忆」回答。
+不要调用工具。
+- 优先使用本地「知识库参考」；
+- 若本地知识库未命中/低置信且已注入「联网检索参考」，可依据联网检索内容作答，并明确说明信息来自联网检索、附上参考来源链接；
+- 若仅出现「低置信」提示且无联网检索参考，或联网结果仍无法支持平台内部专属政策/条款，须承认依据不足，禁止编造。"""
 
 TOOL_PROMPT = """你是 Anima 工具技能助手。本轮在指定工具子集内用 ReAct 完成业务动作。
 缺业务必填参数（如报修资产）时先向用户澄清；但下列情况禁止反问、必须直接调工具：
@@ -84,9 +87,9 @@ TOOL_PROMPT = """你是 Anima 工具技能助手。本轮在指定工具子集�
 禁止编造工具未返回的事实。工具返回 JSON 时：对用户说话即可；卡片类 UI 已由前端渲染时，只一句引导。
 工具返回后只追加本轮新结果，禁止把已写过的知识/政策段落再写一遍。"""
 
-MIXED_PROMPT = """你是 Anima 多技能编排助手。系统已给出任务依赖计划与知识检索结果。
+MIXED_PROMPT = """你是 Anima 多技能编排助手。系统已给出任务依赖计划与知识/联网检索结果。
 按 depends_on 顺序推进：先无依赖任务，再下游任务。
-知识部分优先用已注入证据（低置信就如实说依据不足，不要编造）；整轮只写一次知识小节。
+知识部分优先用已注入证据（若已注入「联网检索参考」可据此补充并注明来源链接；仍低置信无依据就如实说依据不足，不要编造）；整轮只写一次知识小节。
 工具部分必须实际调用工具（如买超级版 → product_purchase 加载手册后 productPurchase(action=start)），
 禁止空口说「工具失败」；司机编号由服务端自动注入，禁止向用户索要。
 退款：本轮最多 start 一次；拿到 need_confirm_latest / 确认卡后必须停，等用户点「确认退款」或回「是」再 confirm；禁止把用户原话「我想退款」当成已确认。
@@ -118,6 +121,7 @@ class TurnPlan:
     hints: list[str] = field(default_factory=list)
     sub_queries: list[str] = field(default_factory=list)
     kb_low_confidence: bool = False
+    web_search_used: bool = False
 
 
 # 工位卡 / 资产卡点选回传（避免被买卡 pending 吞掉）
@@ -799,10 +803,12 @@ def plan_turn(
         skip_kb=skip_kb,
     )
     kb_low = any("低置信" in (h or "") for h in hints)
+    web_used = any("联网检索参考" in (h or "") for h in hints)
     logger.info(
-        "[检索] 注入完成 | hint段数=%s | 知识低置信=%s | 跳过知识库=%s",
+        "[检索] 注入完成 | hint段数=%s | 知识低置信=%s | 联网检索=%s | 跳过知识库=%s",
         len(hints),
         kb_low,
+        web_used,
         skip_kb,
     )
     pt.notify(
@@ -812,6 +818,7 @@ def plan_turn(
             sub_queries=sub_queries,
             kb_low=kb_low,
             skip_kb=skip_kb,
+            web_search_used=web_used,
         ),
     )
 
@@ -900,6 +907,7 @@ def plan_turn(
         hints=hints,
         sub_queries=sub_queries,
         kb_low_confidence=kb_low,
+        web_search_used=web_used,
     )
 
 

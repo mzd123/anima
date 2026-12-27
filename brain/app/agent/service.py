@@ -987,6 +987,8 @@ async def astream_chat(
             asyncio.to_thread(agent.plan_turn, message, sid, userid, _on_progress)
         )
         while True:
+            async for nested_evt in _flush_nested():
+                yield nested_evt
             if plan_task.done() and progress_q.empty():
                 break
             try:
@@ -997,6 +999,8 @@ async def astream_chat(
             if evt:
                 yield evt
                 await asyncio.sleep(0)
+        async for nested_evt in _flush_nested():
+            yield nested_evt
         turn, history = plan_task.result()
 
         # 有真实终改写时喂改写句；否则用原话（与 Thought「执行输入」一致）

@@ -145,8 +145,10 @@ def _tool_result_text(result: Any) -> str:
     """把 CallToolResult 收成技能侧习惯的纯字符串。
 
     Spring AI 对 Java String 返回值常再 JSON 编码一层（带引号），这里剥掉。
+    兼容 MCP SDK 1.x（isError/structuredContent）与 2.x（is_error/structured_content）。
     """
-    if getattr(result, "isError", False):
+    is_err = bool(getattr(result, "isError", False) or getattr(result, "is_error", False))
+    if is_err:
         parts: list[str] = []
         for block in getattr(result, "content", None) or []:
             text = getattr(block, "text", None)
@@ -162,6 +164,8 @@ def _tool_result_text(result: Any) -> str:
     text = "\n".join(parts).strip()
     if not text:
         structured = getattr(result, "structuredContent", None)
+        if structured is None:
+            structured = getattr(result, "structured_content", None)
         if structured is not None:
             return json.dumps(structured, ensure_ascii=False)
         return ""
@@ -179,10 +183,22 @@ def _tool_result_text(result: Any) -> str:
 
 
 class McpClient:
-    """对接 limbs 的 MCP Streamable HTTP 客户端（JSON-RPC：initialize / tools/list / tools/call）。"""
+    """对接 limbs（或任意 Streamable HTTP Server）的 MCP 客户端（initialize / tools/list / tools/call）。"""
 
-    def __init__(self, base_url: str | None = None) -> None:
-        self.mcp_url = _mcp_url(base_url)
+    def __init__(
+        self,
+        base_url: str | None = None,
+        *,
+        raw_url: bool = False,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
+        self.mcp_url = (base_url or settings.mcp_url).strip() if raw_url else _mcp_url(base_url)
+        self.extra_headers = dict(extra_headers or {})
+
+    def _headers(self) -> dict[str, str]:
+        hdrs = trace_headers()
+        hdrs.update(self.extra_headers)
+        return hdrs
 
     def list_remote_tools(self) -> list[dict[str, Any]]:
         """MCP tools/list。失败返回 []：Agent 仍可只靠 skill / 本地工具，不拖垮 brain。"""
@@ -195,14 +211,17 @@ class McpClient:
                     "name": tool.name,
                     "description": tool.description or f"MCP tool {tool.name}",
                 }
-                if tool.inputSchema is not None:
-                    item["inputSchema"] = tool.inputSchema
+                schema = getattr(tool, "inputSchema", None)
+                if schema is None:
+                    schema = getattr(tool, "input_schema", None)
+                if schema is not None:
+                    item["inputSchema"] = schema
                 out.append(item)
             return out
 
         try:
             return _run_sync(
-                lambda: _with_session(self.mcp_url, trace_headers(), _list)
+                lambda: _with_session(self.mcp_url, self._headers(), _list)
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("MCP tools/list failed: %s", exc)
@@ -214,6 +233,7 @@ class McpClient:
         arguments: dict[str, Any] | None = None,
         *,
         arguments_json: str | None = None,
+        max_chars: int = 2000,
     ) -> str:
         """MCP tools/call。成功/失败都返回字符串（不抛给图），让模型/技能自己消化。"""
         args: dict[str, Any]
@@ -233,12 +253,12 @@ class McpClient:
         async def _call(session: ClientSession) -> str:
             result = await session.call_tool(name, args)
             text = _tool_result_text(result)
-            # 截断，避免超长响应撑爆对话上下文（与旧客户端一致）
-            return text[:2000]
+            # 截断，避免超长响应撑爆对话上下文（联网检索等调用方可放宽 max_chars）
+            return text[:max_chars] if max_chars > 0 else text
 
         try:
             return _run_sync(
-                lambda: _with_session(self.mcp_url, trace_headers(), _call)
+                lambda: _with_session(self.mcp_url, self._headers(), _call)
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("MCP tools/call failed | tool=%s | err=%s", name, exc)
@@ -299,6 +319,34 @@ class McpClient:
 def call_limbs_tool(name: str, arguments: dict[str, Any] | None = None) -> str:
     """Skill / demo 共用：按工具名走 MCP tools/call，返回工具正文。"""
     return McpClient().call_remote_tool(name, arguments or {})
+
+
+def call_tavily_mcp_search(
+    query: str,
+    *,
+    max_results: int = 5,
+    search_depth: str = "basic",
+    max_chars: int = 12000,
+) -> str:
+    """直连 Tavily 官方远程 MCP Server（Streamable HTTP）调用 tavily_search。"""
+    api_key = (settings.tavily_api_key or "").strip()
+    if not api_key or api_key == "tvly-xxx":
+        return "mcp call error: tavily api key not configured"
+    url = (settings.tavily_mcp_url or "https://mcp.tavily.com/mcp/").strip()
+    client = McpClient(
+        url,
+        raw_url=True,
+        extra_headers={"Authorization": f"Bearer {api_key}"},
+    )
+    return client.call_remote_tool(
+        "tavily_search",
+        {
+            "query": query,
+            "max_results": max(1, min(int(max_results), 10)),
+            "search_depth": "advanced" if search_depth == "advanced" else "basic",
+        },
+        max_chars=max_chars,
+    )
 
 
 def load_mcp_tools() -> list[StructuredTool]:

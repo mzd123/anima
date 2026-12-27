@@ -151,13 +151,19 @@ def end_retrieve(
     sub_queries: list[str],
     kb_low: bool,
     skip_kb: bool,
+    web_search_used: bool = False,
 ) -> str:
     if skip_kb:
         return "6. 结束：已跳过知识库；不需要 FAQ/手册证据。"
     if hints:
-        low = "；知识召回偏低，回答会更谨慎" if kb_low else ""
+        if web_search_used:
+            extra = "；本地知识库未命中或置信不足，已自动开启 Tavily MCP 联网检索补充"
+        elif kb_low:
+            extra = "；知识召回偏低，回答会更谨慎"
+        else:
+            extra = ""
         sq = f"；子查询 {len(sub_queries)} 条" if sub_queries else ""
-        return f"6. 结束：已注入参考 {len(hints)} 段{sq}{low}。"
+        return f"6. 结束：已注入参考 {len(hints)} 段{sq}{extra}。"
     return "6. 结束：未注入知识片段（可能未命中）。"
 
 

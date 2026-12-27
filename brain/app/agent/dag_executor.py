@@ -98,9 +98,9 @@ def run_knowledge_task(
     """
     evidence = "\n\n".join(h for h in hints if h) or "（本轮无知识命中）"
     system = (
-        "你是 Anima 知识任务执行器。只依据证据回答本任务目标，不要调用工具。\n"
+        "你是 Anima 知识任务执行器。只依据已注入证据（含知识库参考或联网检索参考）回答本任务目标，不要调用工具。\n"
         f"任务目标：{goal}\n"
-        "若证据不足，明确说依据不足。"
+        "若引用联网检索参考，请注明来源链接；若证据不足，明确说依据不足。"
     )
     user = f"用户问题：{message}\n\n证据：\n{evidence}"
     logger.info("[DAG] ▶ 知识任务 | goal=%r | 证据段数=%s", goal, len(hints))

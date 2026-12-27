@@ -18,11 +18,12 @@ Java 对照：
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 
-from app.integrations import bailian_kb, bailian_memory
+from app.integrations import bailian_kb, bailian_memory, web_search
 from app.integrations.bailian_kb import KbHit
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,25 @@ def _low_confidence_hint(reason: str) -> str:
         "若用户在问平台政策/手册类事实，请明确表示依据不足，"
         "不要编造未检索到的条款；可请用户补充关键词或转人工。"
     )
+
+
+def _try_web_search_fallback(query: str, *, reason: str) -> str | None:
+    """知识库未命中或低置信时，通过 Tavily 远程 MCP 做联网检索兜底。"""
+    from app.agent.trace import format_tool_call, format_tool_result, push_nested_action
+
+    q = (query or "").strip()
+    if not q or not web_search.tavily_configured():
+        return None
+    logger.info("[上下文] 知识库未命中/低置信（%s）→ 触发 Tavily MCP 联网检索 | q=%r", reason, q[:80])
+    push_nested_action(format_tool_call("tavily_search", {"query": q}))
+    res = web_search.search(q)
+    if not res.ok:
+        push_nested_action(format_tool_result("tavily_search", f"未命中（{res.error or '不可用'}）"))
+        return None
+    push_nested_action(
+        format_tool_result("tavily_search", f"命中 {len(res.hits)} 条公开网页参考")
+    )
+    return web_search.format_web_hint(res)
 
 
 def build_retrieval_hints(
@@ -171,13 +191,39 @@ def build_retrieval_hints(
                     len(kb_hits),
                 )
 
+            if ok and kb_hits:
+                return bailian_kb.format_kb_hint(kb_hits), len(kb_hits), True
+
+            # 知识库无命中或低置信：按开关开启 Tavily MCP 联网检索兜底
+            should_web = bool(settings.web_search_enabled) and (
+                not kb_hits or bool(settings.web_search_on_low_confidence)
+            )
+            web_hint = (
+                _try_web_search_fallback(q_kb or q_user, reason=reason)
+                if should_web
+                else None
+            )
+
             if not kb_hits:
+                if web_hint:
+                    note = (
+                        f"# 本地知识库说明\n本轮本地知识库未检索到相关文档（{reason}），"
+                        "系统已自动开启联网检索作为补充。"
+                    )
+                    return f"{note}\n\n{web_hint}", 0, False
                 if settings.kb_low_confidence_hint:
                     return _low_confidence_hint(reason), 0, False
                 return None, 0, False
-            if ok:
-                return bailian_kb.format_kb_hint(kb_hits), len(kb_hits), True
+
             body = bailian_kb.format_kb_hint(kb_hits)
+            if web_hint:
+                parts_out = [
+                    f"# 本地知识库参考（低置信：{reason}；已自动补充联网检索）",
+                ]
+                if body:
+                    parts_out.append(body)
+                parts_out.append(web_hint)
+                return "\n\n".join(parts_out), len(kb_hits), False
             if settings.kb_low_confidence_hint:
                 warn = _low_confidence_hint(reason)
                 merged = f"{warn}\n\n{body}" if body else warn
@@ -197,9 +243,12 @@ def build_retrieval_hints(
             return None, 0
 
     # 双路并行：≈ CompletableFuture.allOf(kb, mem).join()
+    # 复制当前 ContextVar（TraceId / nested_trace_q）进子线程，确保联网检索轨迹与日志串联
+    kb_ctx = contextvars.copy_context()
+    mem_ctx = contextvars.copy_context()
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix="bailian-retrieve") as pool:
-        fut_kb = pool.submit(_kb_branch)
-        fut_mem = pool.submit(_mem_branch)
+        fut_kb = pool.submit(kb_ctx.run, _kb_branch)
+        fut_mem = pool.submit(mem_ctx.run, _mem_branch)
         kb_hint, kb_n, kb_ok = fut_kb.result()
         mem_hint, mem_n = fut_mem.result()
 

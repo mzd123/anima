@@ -39,6 +39,8 @@ TOOL_ALIASES: dict[str, str] = {
     "searchHotels": "搜索酒店",
     "askLogs": "日志排查问答",
     "queryLogs": "查询日志",
+    # 联网检索（Tavily 远程 MCP）
+    "tavily_search": "Tavily 联网搜索",
 }
 
 
