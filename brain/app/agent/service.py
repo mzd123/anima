@@ -45,7 +45,7 @@ logger = logging.getLogger("brain.agent")
 # 默认全量图兜底提示（请求主路径已改用 orchestrator 分竖线 prompt）
 SYSTEM_PROMPT = """你是 Anima 大脑（brain）助手。默认简洁中文。
 工具缺参先澄清；禁止编造工具未返回的事实。
-一次只推进一个状态机技能（退款/报修/买卡）。
+一次只推进一个状态机技能（退款/报修/买卡/打车）。
 对用户可见回复使用 Markdown（标题、列表、加粗、代码块等），便于前端排版；短答复可不用。
 """
 
@@ -162,17 +162,18 @@ def collect_tools() -> list[Any]:
       1. HTTP_TOOLS           — 本地 httpx（httpbin 等）
       2. MCP mcp_*（过滤后）  — limbs；夹具进 INTERNAL_MCP_TOOLS 黑名单
       3. SKILL_TOOLS          — 代码型 refund / askCompetitor / …
-      4. workplaceRepair / productPurchase / tripAppeal — 状态机（MCP 内部用）
-      5. build_md_skill_tools — 文档型激活工具（workplace_repair / product_purchase / trip_appeal）
+      4. workplaceRepair / productPurchase / tripAppeal / rideHail — 状态机（MCP 内部用）
+      5. build_md_skill_tools — 文档型激活工具（workplace_repair / product_purchase / trip_appeal / ride_hail）
 
     文档型「加载 vs 使用」成对出现：
-      加载：下划线 *_repair / product_purchase（md）→ 返回 SKILL.md
-      使用：驼峰 workplaceRepair / productPurchase → action 推进 + 打 MCP
+      加载：下划线 *_repair / product_purchase / ride_hail（md）→ 返回 SKILL.md
+      使用：驼峰 workplaceRepair / productPurchase / rideHail → action 推进 + 打 MCP
 
     真正执行在对话中：LangGraph 见 tool_calls → StructuredTool.invoke。
     """
     from app.agent.md_skills import build_md_skill_tools
     from app.agent.product_skill import product_purchase
+    from app.agent.ride_skill import ride_hail
     from app.agent.skills import INTERNAL_MCP_TOOLS, SKILL_TOOLS
     from app.agent.trip_appeal_skill import trip_appeal
     from app.agent.workplace_skill import workplace_repair
@@ -196,6 +197,7 @@ def collect_tools() -> list[Any]:
     tools.append(workplace_repair)
     tools.append(product_purchase)
     tools.append(trip_appeal)
+    tools.append(ride_hail)  # 打车状态机；原子 MCP 已在 INTERNAL_MCP_TOOLS 隐藏
 
     # --- 5) 文档型「加载」入口（下划线）：扫 SKILL.md ---
     tools.extend(build_md_skill_tools())
@@ -496,6 +498,9 @@ class AnimaAgent:
 
         set_current_session_id(sid)
         set_current_userid(userid)
+        from app.agent.ride_skill import set_current_ride_user_text
+
+        set_current_ride_user_text(message)  # 打车抽槽用气泡原话，不用改写句
         turn_id = uuid.uuid4().hex
         set_current_turn_id(turn_id)
         started = time.time()
@@ -712,16 +717,29 @@ def _resolve_card_bypass(
       seat     点工位卡 → orderId 填工位号（如 T3-12-08）
       asset    点设备卡 → orderId 填资产号（如 AST-D01）
       order    点退款订单卡 → 需 orderId；确认最近一笔或列表选单
+      ride_poi / ride_vehicle / ride_confirm / ride_cancel  打车点卡
 
-    认领顺序固定：商品/支付 → 报修(seat/asset) → 退款(order)。
+    认领顺序固定：打车点卡/短回复 → 商品/支付 → 报修(seat/asset) → 退款(order)。
+    打车放最前：流程进行中用户补地点或说「取消订单」，不要再进退款旁路。
     """
     from app.agent.product_skill import (
         try_handle_product_client_event,
         try_handle_product_text_select,
     )
+    from app.agent.ride_skill import try_handle_ride_client_event, try_handle_ride_text
     from app.agent.skills import try_handle_refund_client_event
     from app.agent.workplace_skill import try_handle_workplace_client_event
 
+    # 打车点卡：poiId / vehicleType 走结构化字段，不让模型猜选了哪家万达
+    bypass = try_handle_ride_client_event(sid, message, client_event)
+    if bypass:
+        logger.info("[打车] 点卡旁路命中 | sid=%s | action=%s", sid, bypass.get("action_line"))
+        return bypass
+    # 无点卡：打车追问中的短回复（补起点、确认叫车、查司机）也旁路
+    bypass = try_handle_ride_text(sid, message)
+    if bypass:
+        logger.info("[打车] 文本旁路命中 | sid=%s | action=%s", sid, bypass.get("action_line"))
+        return bypass
     bypass = try_handle_product_client_event(sid, message, client_event)
     if bypass:
         return bypass
@@ -756,7 +774,9 @@ async def _stream_card_bypass_turn(
     answer = str(bypass.get("answer") or "")
     options = list(bypass.get("options") or [])
     action_line = str(bypass.get("action_line") or "卡片旁路")
-    if "报修" in action_line:
+    if "打车" in action_line:
+        status_msg = "正在处理打车…"
+    elif "报修" in action_line:
         status_msg = "正在处理报修…"
     elif "退款" in action_line:
         status_msg = "正在处理退款…"
@@ -853,6 +873,7 @@ async def astream_chat(
     import asyncio
 
     from app.agent.product_skill import consume_product_options_for_emit
+    from app.agent.ride_skill import consume_ride_options_for_emit
     from app.agent.skills import (
         ensure_refund_options_after_turn,
         set_current_session_id,
@@ -864,7 +885,10 @@ async def astream_chat(
     agent = get_agent()  # 拿单例大脑（LLM + 工具图）
     sid = ensure_session_id(session_id, userid)  # 有旧会话且未过期就续上，否则新建
     set_current_session_id(sid)  # 挂到「当前会话」，工具里读 pending 用；别信模型瞎填的 id
+    from app.agent.ride_skill import set_current_ride_user_text
     from app.agent.trip_appeal_skill import set_current_turn_id, set_current_userid
+
+    set_current_ride_user_text(message)  # 打车抽槽用气泡原话，避免改写句污染终点
 
     set_current_userid(userid)
     turn_id = uuid.uuid4().hex  # 本轮流水号，落库问答两行共用
@@ -1218,7 +1242,12 @@ async def astream_chat(
             if s.get("kind") == "actions"
             for item in (s.get("items") or [])
         ]
-        # 本轮有没有真正调过售卖/报修（用来决定卡片优先级）
+        # 本轮有没有真正调过打车/售卖/报修（用来决定卡片优先级）
+        ride_called = any(
+            "ridehail" in (a or "").lower().replace("_", "")
+            or "ride_hail" in (a or "").lower()
+            for a in action_parts
+        )
         product_called = any(
             "productpurchase" in (a or "").lower().replace("_", "")
             or "product_purchase" in (a or "").lower()
@@ -1229,8 +1258,10 @@ async def astream_chat(
             or "workplace_repair" in (a or "").lower()
             for a in action_parts
         )
-        # 从各技能缓存里取出本轮要展示的卡片；商品 > 报修 > 退款
-        options = consume_product_options_for_emit(sid)  # 拿走售卖卡（取走即清空缓存）
+        # 从各技能缓存里取出本轮要展示的卡片；打车 > 商品 > 报修 > 退款
+        options = consume_ride_options_for_emit(sid)  # 拿走打车卡（地点/车型/行程/取消确认）
+        if not options:
+            options = consume_product_options_for_emit(sid)  # 拿走售卖卡（取走即清空缓存）
         if not options:
             # 兜底：本轮已下单待支付，但 emit 标记丢了
             from app.agent.product_skill import peek_confirm_pay_options
@@ -1258,9 +1289,9 @@ async def astream_chat(
                 user_text=message,
                 answer=answer,
                 refund_tool_called=refund_called,
-                suppress=product_called or workplace_called,
+                suppress=product_called or workplace_called or ride_called,
             )
-        elif product_called or workplace_called:
+        elif product_called or workplace_called or ride_called:
             from app.agent.skills import clear_pending_refund
 
             clear_pending_refund(sid)  # 清掉误挂的退款待确认，免下一轮被拉回去

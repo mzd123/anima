@@ -21,6 +21,7 @@ from app.agent.skill_router import (
     LABEL_MIXED,
     LABEL_APPEAL,
     LABEL_PRODUCT,
+    LABEL_RIDE,
     LABEL_REFUND,
     LABEL_WORKPLACE,
     RoutePlan,
@@ -115,6 +116,7 @@ def build_task_plan(message: str, route: RoutePlan) -> RoutePlan:
             LABEL_WORKPLACE: "处理工位报修流程（缺参先澄清）",
             LABEL_PRODUCT: "处理买卡/超级版流程（缺参先澄清）",
             LABEL_APPEAL: "发起行程判责申诉并等待平台自动审核结果",
+            LABEL_RIDE: "处理乘客打车：收起终点、预估、确认后下单，行程以查单为准",
         }.get(lab, "调用对应工具技能")
         tasks.append(
             {

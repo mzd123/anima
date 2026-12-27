@@ -3,6 +3,7 @@ package com.anima.mcp.config;
 import com.anima.mcp.tools.CaseFixtureTools;
 import com.anima.mcp.tools.KnowledgeTools;
 import com.anima.mcp.tools.ProductPurchaseTools;
+import com.anima.mcp.tools.RideHailTools;
 import com.anima.mcp.tools.TripAppealTools;
 import com.anima.mcp.tools.WorkplaceRepairTools;
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -19,14 +20,16 @@ public class McpToolConfig {
             CaseFixtureTools caseFixtureTools,
             WorkplaceRepairTools workplaceRepairTools,
             ProductPurchaseTools productPurchaseTools,
-            TripAppealTools tripAppealTools) {
+            TripAppealTools tripAppealTools,
+            RideHailTools rideHailTools) {
         return MethodToolCallbackProvider.builder()
                 .toolObjects(
                         knowledgeTools,
                         caseFixtureTools,
                         workplaceRepairTools,
                         productPurchaseTools,
-                        tripAppealTools)
+                        tripAppealTools,
+                        rideHailTools)
                 .build();
     }
 }

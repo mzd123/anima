@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from app.agent.skill_router import (
     LABEL_APPEAL,
     LABEL_PRODUCT,
+    LABEL_RIDE,
     LABEL_REFUND,
     LABEL_WORKPLACE,
     RoutePlan,
@@ -122,6 +123,11 @@ def check_slots(
 
     if LABEL_APPEAL in labels:
         present.append("driver_no_server_side")
+
+    # --- 打车：起终点由 rideHail 状态机追问，入口不强制；乘客号服务端注入 ---
+    if LABEL_RIDE in labels:
+        present.append("passenger_no_server_side")
+        logger.info("[入参检查] 打车：乘客号服务端注入，起终点交给状态机追问")
 
     # --- 低置信 + 强对抗话术 → 建议转人工 ---
     if kb_low_confidence and (

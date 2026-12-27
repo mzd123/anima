@@ -65,6 +65,12 @@ INTERNAL_MCP_TOOLS = frozenset(
         # 行程申诉：submit/getTask 只给 tripAppeal 内部等待，不进模型菜单
         "mcp_submitTripAppeal",
         "mcp_getAsyncTask",
+        # 乘客打车：搜点/预估/下单/查单/取消只给 rideHail 内部用
+        "mcp_searchRidePoi",
+        "mcp_estimateRide",
+        "mcp_createRideOrder",
+        "mcp_queryRideOrder",
+        "mcp_cancelRideOrder",
     }
 )
 
@@ -252,12 +258,16 @@ def owning_skill(session_id: str) -> str | None:
     """当前会话被哪个状态机占用。一次只推进一个技能，靠 pending 互斥，不扫用户原话。"""
     if not session_id:
         return None
-    if _PENDING_REFUNDS.get(session_id):
-        return "refund"
-    # 延迟 import：避免 skills ↔ product/workplace 循环依赖
+    # 延迟 import：避免 skills ↔ product/workplace/ride 循环依赖
     from app.agent.product_skill import product_owns_session
+    from app.agent.ride_skill import ride_owns_session
     from app.agent.workplace_skill import workplace_owns_session
 
+    # 与编排 pending 顺序对齐：打车未结束时，「取消订单」不能被退款占用
+    if ride_owns_session(session_id):
+        return "rideHail"
+    if _PENDING_REFUNDS.get(session_id):
+        return "refund"
     if product_owns_session(session_id):
         return "productPurchase"
     if workplace_owns_session(session_id):

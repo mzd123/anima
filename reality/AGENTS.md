@@ -14,7 +14,7 @@ reality/
 - 应用名：`reality`
 - 注册中心：Nacos（不用 ZooKeeper）
 - 数据：MySQL `anima` + MyBatis（`vip_*`，以及 `driver_trip` / `trip_appeal` / `async_task` / `async_task_event`）
-- 当前能力：超级版 `SuperVipService`（预估 / 下单 / 支付）；行程申诉 `AppealService`（发起申诉 / 查任务进度）。审核在 reality 后台 sleep 模拟，出参为 DTO
+- 当前能力：超级版 `SuperVipService`（预估 / 下单 / 支付）；行程申诉 `AppealService`（发起申诉 / 查任务进度）；乘客打车 `RideHailService`（搜点 / 预估 / 下单 / 查单 / 取消）。审核与行程推进在 reality 内模拟，出参为 DTO
 
 ## 运行
 

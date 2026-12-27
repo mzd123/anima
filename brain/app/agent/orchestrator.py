@@ -49,6 +49,7 @@ from app.agent.skill_router import (
     LABEL_MIXED,
     LABEL_APPEAL,
     LABEL_PRODUCT,
+    LABEL_RIDE,
     LABEL_REFUND,
     LABEL_WORKPLACE,
     RoutePlan,
@@ -68,6 +69,7 @@ _TOOL_ALLOW: dict[str, set[str]] = {
     LABEL_WORKPLACE: {"workplaceRepair", "workplace_repair"},
     LABEL_PRODUCT: {"productPurchase", "product_purchase"},
     LABEL_APPEAL: {"tripAppeal", "trip_appeal"},
+    LABEL_RIDE: {"rideHail", "ride_hail"},
 }
 
 # 各竖线的 system 人设（≈ 不同 Handler 的固定说明文案）
@@ -83,6 +85,7 @@ TOOL_PROMPT = """你是 Anima 工具技能助手。本轮在指定工具子集�
 缺业务必填参数（如报修资产）时先向用户澄清；但下列情况禁止反问、必须直接调工具：
 - 买超级版/买卡：立刻调用 productPurchase(action=start)；司机编号由服务端自动注入，禁止向用户索要编号或任何环境变量名。
 - 行程判责申诉：立刻调用 tripAppeal(action=start)；这是发起申诉并等待平台自动审核，禁止改成查询，禁止向用户索要司机编号。
+- 打车/叫车：先调 ride_hail 加载手册，再立刻 rideHail(action=start)；乘客编号由服务端注入，禁止向用户索要。缺起点终点由状态机追问，不要自己编地点。下单后查进度必须 rideHail(action=query)。
 退款：用户说「我想退款」→ 只调 refund(action=start) 一次；若返回 need_confirm_latest，立刻停等用户点卡/回「是」，本轮禁止再调 confirm/start。
 禁止编造工具未返回的事实。工具返回 JSON 时：对用户说话即可；卡片类 UI 已由前端渲染时，只一句引导。
 工具返回后只追加本轮新结果，禁止把已写过的知识/政策段落再写一遍。"""
@@ -186,12 +189,14 @@ def _clear_session_pendings(session_id: str) -> None:
         return
     try:
         from app.agent.product_skill import clear_pending_product
+        from app.agent.ride_skill import clear_pending_ride
         from app.agent.skills import clear_pending_refund
         from app.agent.workplace_skill import clear_pending_workplace
 
         clear_pending_refund(session_id)
         clear_pending_workplace(session_id)
         clear_pending_product(session_id)
+        clear_pending_ride(session_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[状态机] 清理 pending 失败（忽略）: %s", exc)
 
@@ -205,12 +210,14 @@ def _pending_override(session_id: str, user_text: str = "") -> str | None:
 
     优先级：
       1) 用户话像工位/资产卡点选且报修 pending → 报修（防买卡 sticky 吞卡）
-      2) 退款 pending
-      3) 报修 pending（先于买卡：同会话先逛商品再报修时，旧 select_sku 不锁死工具集）
-      4) 买卡 pending
+      2) 打车 pending（「取消订单」必须留在打车，不能漂到退款）
+      3) 退款 pending
+      4) 报修 pending（先于买卡：同会话先逛商品再报修时，旧 select_sku 不锁死工具集）
+      5) 买卡 pending
     """
     try:
         from app.agent.product_skill import product_owns_session
+        from app.agent.ride_skill import ride_owns_session
         from app.agent.skills import refund_flow_hint
         from app.agent.workplace_skill import workplace_owns_session
 
@@ -218,6 +225,7 @@ def _pending_override(session_id: str, user_text: str = "") -> str | None:
         wp = workplace_owns_session(session_id)
         pp = product_owns_session(session_id)
         rf = bool(refund_flow_hint(session_id))
+        ride = ride_owns_session(session_id)
 
         if wp and _looks_like_workplace_pick(text):
             logger.info(
@@ -226,6 +234,9 @@ def _pending_override(session_id: str, user_text: str = "") -> str | None:
                 text[:40],
             )
             return LABEL_WORKPLACE
+        if ride:
+            logger.info("[编排] 状态机接管 → 打车流程未结束 | session=%s", session_id)
+            return LABEL_RIDE
         if rf:
             logger.info("[编排] 状态机接管 → 退款流程未结束 | session=%s", session_id)
             return LABEL_REFUND
@@ -305,7 +316,7 @@ def _route_from_lane_intent(lane: LaneDecision, fine: IntentDecision) -> RoutePl
         primary = LABEL_KNOWLEDGE
     else:
         tool_label = INTENT_TO_LABEL.get(fine.intent, "")
-        if tool_label in (LABEL_REFUND, LABEL_PRODUCT, LABEL_WORKPLACE, LABEL_APPEAL):
+        if tool_label in (LABEL_REFUND, LABEL_PRODUCT, LABEL_WORKPLACE, LABEL_APPEAL, LABEL_RIDE):
             labels = [tool_label]
             primary = tool_label
         else:
@@ -745,7 +756,14 @@ def plan_turn(
     pt.notify(on_progress, pt.begin_route())
     path = resolve_path(route, pending_label=pending)
     # 进行中短填（如选品回「7」）不必去知识库搜「数字7」
-    skip_kb = path == "chitchat" or getattr(route, "decided_by", "") == "pending"
+    # 纯打车询价也不走知识库/联网，避免公开网页票价盖过 reality 预估
+    skip_kb = (
+        path == "chitchat"
+        or getattr(route, "decided_by", "") == "pending"
+        or (path == "tool" and route.primary == LABEL_RIDE)
+    )
+    if path == "tool" and route.primary == LABEL_RIDE:
+        logger.info("[编排] 打车竖线跳过知识库与联网检索，价格以 reality 预估为准")
     use_react = path in ("tool", "mixed")
     use_dag = path == "mixed" and settings.dag_executor_enabled
     allowed = allowed_tools_for(route, pending_label=pending) if use_react else set()
@@ -870,8 +888,20 @@ def plan_turn(
         )
         logger.info("[编排] 已注入行程申诉约束（发起申诉并等待审核）")
 
+    if LABEL_RIDE in set(route.labels) | {route.primary} or "rideHail" in allowed:
+        system_prompt += (
+            "\n\n# 打车约束\n"
+            "- 乘客编号由服务端自动注入，禁止向用户索要编号或任何配置项名称。\n"
+            "- 先调 ride_hail 加载手册（若尚未加载），再立刻 rideHail(action=start, user_request=用户原话)。\n"
+            "- 缺起点或终点时按工具 hint 追问，不要编造地点。多个候选只引导点选。\n"
+            "- 预估后必须等用户确认才能 confirm。只询价不要下单。\n"
+            "- 下单后查进度必须 query，以工具返回的行程状态为准。\n"
+        )
+        logger.info("[编排] 已注入打车约束（禁问乘客号，先预估后确认）")
+
     try:
         from app.agent.product_skill import product_flow_hint
+        from app.agent.ride_skill import ride_flow_hint
         from app.agent.skills import refund_flow_hint
 
         rh = refund_flow_hint(session_id)
@@ -882,6 +912,10 @@ def plan_turn(
         if ph:
             system_prompt += "\n\n" + ph
             logger.info("[状态机] 已挂载买卡流程提示")
+        ride_h = ride_flow_hint(session_id)
+        if ride_h:
+            system_prompt += "\n\n" + ride_h
+            logger.info("[状态机] 已挂载打车流程提示")
     except Exception as exc:  # noqa: BLE001
         logger.debug("[状态机] 流程提示挂载跳过: %s", exc)
 

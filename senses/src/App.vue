@@ -335,7 +335,9 @@
               class="choice-card"
               :class="optionKind(item)"
               :disabled="
-                !optionsInteractive(i) || optionKind(item) === 'success'
+                !optionsInteractive(i) ||
+                optionKind(item) === 'success' ||
+                optionKind(item) === 'ride_status'
               "
               @click="selectOption(item, i)"
             >
@@ -381,6 +383,49 @@
                   <small v-if="item.subtitle">{{ item.subtitle }}</small>
                 </span>
                 <span class="choice-tag">已完成</span>
+              </template>
+              <template v-else-if="optionKind(item) === 'ride_poi'">
+                <span class="choice-id">{{ item.poiId || item.orderId }}</span>
+                <span class="choice-meta">
+                  <strong>{{ item.title || '地点' }}</strong>
+                  <small v-if="item.subtitle">{{ item.subtitle }}</small>
+                </span>
+                <span class="choice-tag">选这里</span>
+              </template>
+              <template v-else-if="optionKind(item) === 'ride_vehicle'">
+                <span class="choice-id">{{ item.vehicleType || item.skuId }}</span>
+                <span class="choice-meta">
+                  <strong>{{ item.title || '车型' }}</strong>
+                  <small v-if="item.subtitle">{{ item.subtitle }}</small>
+                </span>
+                <span class="choice-price">¥{{ item.paid }}</span>
+              </template>
+              <template v-else-if="optionKind(item) === 'ride_confirm'">
+                <span class="choice-id">确认</span>
+                <span class="choice-meta">
+                  <strong>{{ item.title || '确认叫车' }}</strong>
+                  <small v-if="item.subtitle">{{ item.subtitle }}</small>
+                </span>
+                <span class="choice-tag">确认叫车</span>
+              </template>
+              <template v-else-if="optionKind(item) === 'ride_cancel'">
+                <span class="choice-id">{{ item.orderId }}</span>
+                <span class="choice-meta">
+                  <strong>{{ item.title || '确认取消' }}</strong>
+                  <small v-if="item.subtitle">{{ item.subtitle }}</small>
+                </span>
+                <span class="choice-price" v-if="item.paid != null && item.paid !== ''"
+                  >¥{{ item.paid }}</span
+                >
+                <span v-else class="choice-tag">确认取消</span>
+              </template>
+              <template v-else-if="optionKind(item) === 'ride_status'">
+                <span class="choice-id">{{ item.orderId }}</span>
+                <span class="choice-meta">
+                  <strong>{{ item.title || '行程状态' }}</strong>
+                  <small v-if="item.subtitle">{{ item.subtitle }}</small>
+                </span>
+                <span class="choice-tag">行程</span>
               </template>
               <template v-else>
                 <span class="choice-id">{{ item.orderId || item.skuId }}</span>
@@ -787,7 +832,19 @@ async function doLogout() {
 
 function optionKind(item) {
   const k = (item?.kind || 'order').toLowerCase()
-  return ['order', 'asset', 'seat', 'product', 'pay', 'success'].includes(k)
+  return [
+    'order',
+    'asset',
+    'seat',
+    'product',
+    'pay',
+    'success',
+    'ride_poi',
+    'ride_vehicle',
+    'ride_confirm',
+    'ride_cancel',
+    'ride_status',
+  ].includes(k)
     ? k
     : 'order'
 }
@@ -947,6 +1004,11 @@ function optionKindLabel(item) {
   if (k === 'pay') return '支付'
   if (k === 'success') return '成功'
   if (k === 'order') return '订单'
+  if (k === 'ride_poi') return '地点'
+  if (k === 'ride_vehicle') return '车型'
+  if (k === 'ride_confirm') return '叫车'
+  if (k === 'ride_cancel') return '取消'
+  if (k === 'ride_status') return '行程'
   return ''
 }
 
@@ -960,6 +1022,10 @@ function isRefundConfirmCard(item) {
 function optionClickValue(item) {
   const k = optionKind(item)
   if (k === 'product') return String(item.skuId || item.orderId || '').trim()
+  if (k === 'ride_poi') return String(item.poiId || item.orderId || '').trim()
+  if (k === 'ride_vehicle' || k === 'ride_confirm') {
+    return String(item.vehicleType || item.skuId || item.orderId || '').trim()
+  }
   return String(item.orderId || '').trim()
 }
 
@@ -980,8 +1046,8 @@ async function selectOption(item, messageIndex) {
     return
   }
   const k = optionKind(item)
-  // 成功卡仅展示，不再回传
-  if (k === 'success') return
+  // 成功卡 / 行程状态卡仅展示，不再回传
+  if (k === 'success' || k === 'ride_status') return
   const value = optionClickValue(item)
   if (!value) return
   // 商品/支付/工位/设备卡：结构化旁路，服务端不经模型猜 action
@@ -1006,6 +1072,33 @@ async function selectOption(item, messageIndex) {
   }
   if (k === 'order') {
     await send(value, { kind: 'order', orderId: value })
+    return
+  }
+  // 打车卡：结构化旁路，服务端不经模型猜选了哪家店/哪个车型
+  if (k === 'ride_poi') {
+    const poiId = String(item.poiId || value).trim()
+    const label = String(item.title || '').trim() || poiId
+    await send(`选这个地点：${label}`, { kind: 'ride_poi', poiId, orderId: poiId })
+    return
+  }
+  if (k === 'ride_vehicle') {
+    const vehicleType = String(item.vehicleType || item.skuId || value).trim()
+    const label = String(item.title || '').trim() || vehicleType
+    await send(`选这个车型：${label}`, {
+      kind: 'ride_vehicle',
+      vehicleType,
+      skuId: vehicleType,
+    })
+    return
+  }
+  if (k === 'ride_confirm') {
+    const vehicleType = String(item.vehicleType || '').trim()
+    await send('确认叫车', { kind: 'ride_confirm', vehicleType })
+    return
+  }
+  if (k === 'ride_cancel') {
+    const orderId = String(item.orderId || value).trim()
+    await send('确认取消', { kind: 'ride_cancel', orderId })
     return
   }
   input.value = value

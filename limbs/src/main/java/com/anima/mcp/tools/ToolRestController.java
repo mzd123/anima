@@ -30,6 +30,7 @@ public class ToolRestController {
     private final WorkplaceRepairTools workplaceRepairTools;
     private final ProductPurchaseTools productPurchaseTools;
     private final TripAppealTools tripAppealTools;
+    private final RideHailTools rideHailTools;
     private final ObjectMapper objectMapper;
 
     public ToolRestController(
@@ -38,12 +39,14 @@ public class ToolRestController {
             WorkplaceRepairTools workplaceRepairTools,
             ProductPurchaseTools productPurchaseTools,
             TripAppealTools tripAppealTools,
+            RideHailTools rideHailTools,
             ObjectMapper objectMapper) {
         this.knowledgeTools = knowledgeTools;
         this.caseFixtureTools = caseFixtureTools;
         this.workplaceRepairTools = workplaceRepairTools;
         this.productPurchaseTools = productPurchaseTools;
         this.tripAppealTools = tripAppealTools;
+        this.rideHailTools = rideHailTools;
         this.objectMapper = objectMapper;
     }
 
@@ -76,7 +79,12 @@ public class ToolRestController {
                         tool("createProductOrder", "超级版下单。传 driverNo + skuJson（预估单项）。"),
                         tool("confirmProductPay", "超级版支付。传下单返回的 orderId。"),
                         tool("submitTripAppeal", "发起行程判责申诉。必传 driverNo。立刻返回 taskId。"),
-                        tool("getAsyncTask", "查询异步任务进度。传 taskId。只读，立刻返回。")
+                        tool("getAsyncTask", "查询异步任务进度。传 taskId。只读，立刻返回。"),
+                        tool("searchRidePoi", "搜索打车地点。传 keyword。"),
+                        tool("estimateRide", "打车预估。传 passengerNo、originPoiId、destPoiId。"),
+                        tool("createRideOrder", "确认后创建打车订单。传 passengerNo、estimateToken、vehicleType。"),
+                        tool("queryRideOrder", "查询打车订单。传 passengerNo，orderId 可空。"),
+                        tool("cancelRideOrder", "取消打车订单。传 passengerNo、orderId，confirm 可选。")
                 )
         );
     }
@@ -139,6 +147,15 @@ public class ToolRestController {
                     text(node, "tripId"),
                     text(node, "reason"));
             case "getAsyncTask" -> tripAppealTools.getAsyncTask(text(node, "taskId"));
+            case "searchRidePoi" -> rideHailTools.searchRidePoi(text(node, "keyword"));
+            case "estimateRide" -> rideHailTools.estimateRide(
+                    longOrNull(node, "passengerNo"), text(node, "originPoiId"), text(node, "destPoiId"));
+            case "createRideOrder" -> rideHailTools.createRideOrder(
+                    longOrNull(node, "passengerNo"), text(node, "estimateToken"), text(node, "vehicleType"));
+            case "queryRideOrder" -> rideHailTools.queryRideOrder(
+                    longOrNull(node, "passengerNo"), text(node, "orderId"));
+            case "cancelRideOrder" -> rideHailTools.cancelRideOrder(
+                    longOrNull(node, "passengerNo"), text(node, "orderId"), boolOrNull(node, "confirm"));
             default -> null;
         };
     }
@@ -159,6 +176,21 @@ public class ToolRestController {
             return 0;
         }
         return node.get(field).asInt(0);
+    }
+
+    private static Boolean boolOrNull(JsonNode node, String field) {
+        if (node == null || !node.has(field) || node.get(field).isNull()) {
+            return null;
+        }
+        JsonNode v = node.get(field);
+        if (v.isBoolean()) {
+            return v.asBoolean();
+        }
+        String raw = v.asText("").trim();
+        if (raw.isEmpty()) {
+            return null;
+        }
+        return "true".equalsIgnoreCase(raw) || "1".equals(raw);
     }
 
     private static Long longOrNull(JsonNode node, String field) {

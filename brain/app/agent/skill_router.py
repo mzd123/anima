@@ -29,6 +29,7 @@ LABEL_REFUND = "tool_refund"
 LABEL_WORKPLACE = "tool_workplace"
 LABEL_PRODUCT = "tool_product"
 LABEL_APPEAL = "tool_appeal"
+LABEL_RIDE = "tool_ride"
 LABEL_MIXED = "mixed"
 
 _ALL_LABELS = {
@@ -38,9 +39,10 @@ _ALL_LABELS = {
     LABEL_WORKPLACE,
     LABEL_PRODUCT,
     LABEL_APPEAL,
+    LABEL_RIDE,
     LABEL_MIXED,
 }
-_TOOL_LABELS = {LABEL_REFUND, LABEL_WORKPLACE, LABEL_PRODUCT, LABEL_APPEAL}
+_TOOL_LABELS = {LABEL_REFUND, LABEL_WORKPLACE, LABEL_PRODUCT, LABEL_APPEAL, LABEL_RIDE}
 
 
 @dataclass
@@ -120,10 +122,21 @@ def _rule_parse(text: str) -> RuleSignals:
         hits.add(LABEL_APPEAL)
         signals.append("appeal_kw")
         hints.append("出现行程申诉/判责相关词")
+    # 打车词先于退款：「取消叫车」走打车；「取消订单」仍可能是退款，由 pending 再锁一次
+    # 「去」单独出现太宽，只认打车/叫车/从A到B/回家/查司机这类明确说法
+    if re.search(r"打车|叫车|叫个车|回家|司机到哪|取消叫车|从.{1,24}[到去]", q_l):
+        hits.add(LABEL_RIDE)
+        signals.append("ride_kw")
+        hints.append("出现打车/叫车相关词")
     if re.search(r"退款|退钱|取消订单|refund", q_l):
-        hits.add(LABEL_REFUND)
-        signals.append("refund_kw")
-        hints.append("出现退款相关词")
+        # 已命中打车时，「取消订单」更像取消叫车，不再叠加退款，避免 mixed 抢流程
+        if LABEL_RIDE not in hits:
+            hits.add(LABEL_REFUND)
+            signals.append("refund_kw")
+            hints.append("出现退款相关词")
+        else:
+            signals.append("ride_cancel_not_refund")
+            hints.append("打车语境下的取消，不标退款")
     if re.search(r"报修|工位|维修|派工|资产", q_l):
         hits.add(LABEL_WORKPLACE)
         signals.append("workplace_kw")
@@ -277,6 +290,7 @@ def _llm_decide(text: str, signals: RuleSignals) -> RoutePlan | None:
             f"- {LABEL_WORKPLACE}：工位报修/维修/派工\n"
             f"- {LABEL_PRODUCT}：买卡/开通超级版/续费\n"
             f"- {LABEL_APPEAL}：司机发起行程判责/违约金/取消费申诉，不是查已有申诉结果\n"
+            f"- {LABEL_RIDE}：乘客打车/叫车/询价/查行程/取消叫车，不是司机申诉也不是商品退款\n"
             f"- {LABEL_MIXED}：同时需要知识+工具，或多种工具；若选了 knowledge+任一 tool_* 必须带 mixed，"
             "primary 也用 mixed\n"
             "规则：\n"

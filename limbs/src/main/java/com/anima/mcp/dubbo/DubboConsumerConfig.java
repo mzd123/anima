@@ -1,6 +1,7 @@
 package com.anima.mcp.dubbo;
 
 import com.anima.reality.api.AppealService;
+import com.anima.reality.api.RideHailService;
 import com.anima.reality.api.SuperVipService;
 import org.apache.dubbo.config.ApplicationConfig;
 import org.apache.dubbo.config.ReferenceConfig;
@@ -37,6 +38,7 @@ public class DubboConsumerConfig {
 
             ReferenceConfig<SuperVipService> vipRef = reference(SuperVipService.class, props, timeout);
             ReferenceConfig<AppealService> appealRef = reference(AppealService.class, props, timeout);
+            ReferenceConfig<RideHailService> rideRef = reference(RideHailService.class, props, timeout);
 
             log.info("[Dubbo] bootstrap → nacos={} timeoutMs={} version={} group={}",
                     props.registryAddress(), timeout, props.getVersion(), props.getGroup());
@@ -46,12 +48,14 @@ public class DubboConsumerConfig {
                     .registry(registry)
                     .reference(vipRef)
                     .reference(appealRef)
+                    .reference(rideRef)
                     .start();
 
             SuperVipService vipApi = vipRef.get();
             AppealService appealApi = appealRef.get();
-            log.info("[Dubbo] bootstrap started, SuperVipService + AppealService proxy ready (reality)");
-            return new RealityVipBundle(bootstrap, vipApi, appealApi);
+            RideHailService rideApi = rideRef.get();
+            log.info("[Dubbo] bootstrap started, SuperVipService + AppealService + RideHailService proxy ready (reality)");
+            return new RealityVipBundle(bootstrap, vipApi, appealApi, rideApi);
         }
 
         @Bean
@@ -62,6 +66,11 @@ public class DubboConsumerConfig {
         @Bean
         AppealService appealService(RealityVipBundle bundle) {
             return bundle.appealApi();
+        }
+
+        @Bean
+        RideHailService rideHailService(RealityVipBundle bundle) {
+            return bundle.rideApi();
         }
 
         private static <T> ReferenceConfig<T> reference(Class<T> type, DubboProperties props, int timeout) {
@@ -83,11 +92,14 @@ public class DubboConsumerConfig {
         private final DubboBootstrap bootstrap;
         private final SuperVipService vipApi;
         private final AppealService appealApi;
+        private final RideHailService rideApi;
 
-        RealityVipBundle(DubboBootstrap bootstrap, SuperVipService vipApi, AppealService appealApi) {
+        RealityVipBundle(DubboBootstrap bootstrap, SuperVipService vipApi, AppealService appealApi,
+                         RideHailService rideApi) {
             this.bootstrap = bootstrap;
             this.vipApi = vipApi;
             this.appealApi = appealApi;
+            this.rideApi = rideApi;
         }
 
         SuperVipService vipApi() {
@@ -96,6 +108,10 @@ public class DubboConsumerConfig {
 
         AppealService appealApi() {
             return appealApi;
+        }
+
+        RideHailService rideApi() {
+            return rideApi;
         }
 
         @Override

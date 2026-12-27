@@ -55,6 +55,10 @@ MIGRATE_APPEAL="$ROOT/reality/sql/migrate_trip_appeal.sql"
 if [[ -f "$MIGRATE_APPEAL" ]]; then
   mysql -h 127.0.0.1 -uanima -panima123 anima < "$MIGRATE_APPEAL" || true
 fi
+MIGRATE_RIDE="$ROOT/reality/sql/migrate_ride_hail.sql"
+if [[ -f "$MIGRATE_RIDE" ]]; then
+  mysql -h 127.0.0.1 -uanima -panima123 anima < "$MIGRATE_RIDE" || true
+fi
 MIGRATE_ASYNC_JOB="$ROOT/brain/sql/migrate_async_job.sql"
 if [[ -f "$MIGRATE_ASYNC_JOB" ]]; then
   mysql -h 127.0.0.1 -uanima -panima123 anima < "$MIGRATE_ASYNC_JOB" || true

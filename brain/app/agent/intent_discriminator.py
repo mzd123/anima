@@ -32,7 +32,7 @@ LaneName = Literal["tool", "knowledge", "chitchat", "mixed"]
 RelationName = Literal["new", "continuation", "entity_switch", "intent_shift"]
 
 _LANES = {"tool", "knowledge", "chitchat", "mixed"}
-_TOOL_INTENTS = {"refund", "product", "workplace", "appeal"}
+_TOOL_INTENTS = {"refund", "product", "workplace", "appeal", "ride"}
 _RELATIONS = {"new", "continuation", "entity_switch", "intent_shift"}
 
 
@@ -130,7 +130,7 @@ def classify_lane(
     system = (
         "你是对话竖线分类器。只判断本轮应走哪条竖线，不要回答用户问题。\n"
         "竖线定义：\n"
-        "- tool：需要调用业务工具（退款/买超级版/工位报修/行程判责申诉）完成动作\n"
+        "- tool：需要调用业务工具（退款/买超级版/工位报修/行程判责申诉/乘客打车）完成动作\n"
         "- knowledge：纯知识/政策/FAQ/外部事实与资讯问答（含需要检索知识库或联网查询的问题），不调业务工具\n"
         "- chitchat：纯闲聊寒暄（如打招呼、致谢、情绪闲聊），无需查询知识或业务\n"
         "- mixed：同一轮既要业务工具又要知识说明\n"
@@ -200,9 +200,9 @@ def discriminate_intent(
     if lane == "knowledge":
         allowed = "knowledge"
     elif lane == "tool":
-        allowed = "refund | product | workplace | appeal"
+        allowed = "refund | product | workplace | appeal | ride"
     else:  # mixed
-        allowed = "refund | product | workplace | appeal（并可 need_knowledge=true）"
+        allowed = "refund | product | workplace | appeal | ride（并可 need_knowledge=true）"
 
     prev_json = json.dumps(
         prev_state.as_prompt_dict() if prev_state else None,
@@ -229,6 +229,7 @@ def discriminate_intent(
         "3. knowledge 竖线 intent 必须为 knowledge；slot_actions 通常为空\n"
         "4. mixed 时 intent 为工具四选一，且 need_knowledge=true\n"
         "4b. 用户要发起行程申诉/违约金/判责 → intent=appeal；不要标成 refund\n"
+        "4c. 用户要打车/叫车/回家/询价/查司机到哪/取消叫车 → intent=ride；不要标成 refund 或 appeal\n"
         "5. is_shifted 在 intent_shift 时为 true，其余一般为 false\n"
         '6. 只输出 JSON：{"reason":"...","relation":"new|continuation|entity_switch|intent_shift",'
         '"is_shifted":false,"intent":"...","need_knowledge":false,'
@@ -256,7 +257,7 @@ def discriminate_intent(
         intent = "knowledge"
     elif lane in ("tool", "mixed") and intent not in _TOOL_INTENTS:
         logger.warning(
-            "[意图] 细意图非法（非三技能）| intent=%r | 竖线=%s | 原始=%s",
+            "[意图] 细意图非法（非工具技能）| intent=%r | 竖线=%s | 原始=%s",
             intent,
             lane,
             data,

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.anima.reality.mapper.RideEstimateMapper">
+  <insert id="insert">
+    INSERT INTO ride_estimate (
+      estimate_token, passenger_no, origin_poi_id, dest_poi_id,
+      origin_name, dest_name, vehicles_json, expire_at
+    ) VALUES (
+      #{estimateToken}, #{passengerNo}, #{originPoiId}, #{destPoiId},
+      #{originName}, #{destName}, #{vehiclesJson}, #{expireAt}
+    )
+  </insert>
+
+  <select id="findByToken" resultType="com.anima.reality.repo.model.RideEstimateRow">
+    SELECT estimate_token, passenger_no, origin_poi_id, dest_poi_id,
+           origin_name, dest_name, vehicles_json, expire_at
+      FROM ride_estimate
+     WHERE estimate_token = #{estimateToken}
+  </select>
+</mapper>

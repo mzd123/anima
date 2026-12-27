@@ -10,7 +10,13 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.agent.skill_router import LABEL_APPEAL, LABEL_PRODUCT, LABEL_REFUND, LABEL_WORKPLACE
+from app.agent.skill_router import (
+    LABEL_APPEAL,
+    LABEL_PRODUCT,
+    LABEL_REFUND,
+    LABEL_RIDE,
+    LABEL_WORKPLACE,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +26,7 @@ INTENT_TO_LABEL = {
     "product": LABEL_PRODUCT,
     "workplace": LABEL_WORKPLACE,
     "appeal": LABEL_APPEAL,
+    "ride": LABEL_RIDE,
     "knowledge": "knowledge",
     "chitchat": "chitchat",
 }
@@ -29,6 +36,7 @@ LABEL_TO_INTENT = {
     LABEL_PRODUCT: "product",
     LABEL_WORKPLACE: "workplace",
     LABEL_APPEAL: "appeal",
+    LABEL_RIDE: "ride",
 }
 
 
@@ -114,19 +122,45 @@ def get_active_task_state(session_id: str) -> ActiveTaskState | None:
     """
     只读映射当前会话「唯一」活跃工具 pending。
 
-    优先级与编排一致：退款 > 报修 > 买卡（开场卡点选另有旁路）。
+    优先级与编排一致：打车 > 退款 > 报修 > 买卡（开场卡点选另有旁路）。
     """
     if not session_id:
         return None
     try:
         from app.agent.product_skill import _PENDING as _PRODUCT_PENDING
         from app.agent.product_skill import product_owns_session
+        from app.agent.ride_skill import _PENDING as _RIDE_PENDING
+        from app.agent.ride_skill import ride_owns_session
         from app.agent.skills import _PENDING_REFUNDS, refund_flow_hint
         from app.agent.workplace_skill import _PENDING as _WP_PENDING
         from app.agent.workplace_skill import workplace_owns_session
     except Exception as exc:  # noqa: BLE001
         logger.warning("[状态机] 读取 pending 依赖导入失败: %s", exc)
         return None
+
+    if ride_owns_session(session_id):
+        pending = _RIDE_PENDING.get(session_id) or {}
+        slots = {
+            k: pending.get(k)
+            for k in ("stage", "origin_name", "dest_name", "order_id", "estimate_token")
+            if pending.get(k) not in (None, "")
+        }
+        state = ActiveTaskState(
+            intent="ride",
+            label=LABEL_RIDE,
+            slots=slots,
+            summary=(
+                f"打车进行中 stage={slots.get('stage') or '-'} "
+                f"{slots.get('origin_name') or '-'}→{slots.get('dest_name') or '-'} "
+                f"order={slots.get('order_id') or '-'}"
+            ),
+        )
+        logger.info(
+            "[状态机] 当前是打车流程 | session=%s | slots=%s",
+            session_id,
+            slots,
+        )
+        return state
 
     if refund_flow_hint(session_id):
         pending = _PENDING_REFUNDS.get(session_id) or {}

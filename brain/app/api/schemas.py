@@ -12,16 +12,22 @@ class ClientEvent(BaseModel):
       seat     工位卡，orderId=工位号（如 T3-12-08）
       asset    设备卡，orderId=资产号（如 AST-D01）
       order    退款订单卡，配合 orderId
+      ride_poi / ride_vehicle / ride_confirm / ride_cancel  打车点卡
     """
 
     kind: str = Field(
         ...,
-        description="product | pay | seat | asset | order",
+        description="product | pay | seat | asset | order | ride_poi | ride_vehicle | ride_confirm | ride_cancel",
     )
     skuId: str | None = Field(default=None, description="商品卡 skuId（kind=product）")
     orderId: str | None = Field(
         default=None,
         description="支付/退款订单号，或工位号/资产号（kind=pay|order|seat|asset）",
+    )
+    poiId: str | None = Field(default=None, description="打车地点卡 poiId（kind=ride_poi）")
+    vehicleType: str | None = Field(
+        default=None,
+        description="打车车型编码 express|premier|discount（kind=ride_vehicle|ride_confirm）",
     )
 
 
@@ -71,7 +77,9 @@ class OrderOption(BaseModel):
 
     orderId: str = ""  # 订单/资产/工位主键；商品卡可空
     skuId: str | None = None  # 商品卡主键；支付/成功卡可选带上
-    kind: str = "order"  # order | asset | seat | product | pay | success
+    kind: str = "order"  # order | asset | seat | product | pay | success | ride_*
+    poiId: str | None = None  # 打车地点卡
+    vehicleType: str | None = None  # 打车车型卡
     paid: float | int | None = None
     coupon: float | int | None = None
     summary: str | None = None

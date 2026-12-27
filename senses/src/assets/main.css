@@ -1049,6 +1049,38 @@ body {
 .choice-card.success:disabled {
   opacity: 1;
 }
+.choice-card.ride_poi .choice-tag,
+.choice-card.ride_confirm .choice-tag,
+.choice-card.ride_cancel .choice-tag,
+.choice-card.ride_status .choice-tag {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #1d4ed8;
+  background: rgba(37, 99, 235, 0.12);
+}
+.choice-card.ride_vehicle .choice-price,
+.choice-card.ride_cancel .choice-price {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.choice-card.ride_status {
+  cursor: default;
+  border-color: rgba(37, 99, 235, 0.28);
+  background: rgba(37, 99, 235, 0.05);
+}
+.choice-card.ride_status:hover,
+.choice-card.ride_status:disabled {
+  transform: none;
+  opacity: 1;
+}
 /* 兼容旧 class 名（若缓存未刷新） */
 .order-options {
   display: grid;

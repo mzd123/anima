@@ -66,7 +66,21 @@ def _options_from_text(text: str) -> list[dict[str, Any]]:
     return out
 
 
-_OPTION_KINDS = frozenset({"order", "asset", "seat", "product", "pay", "success"})
+_OPTION_KINDS = frozenset(
+    {
+        "order",
+        "asset",
+        "seat",
+        "product",
+        "pay",
+        "success",
+        "ride_poi",
+        "ride_vehicle",
+        "ride_confirm",
+        "ride_cancel",
+        "ride_status",
+    }
+)
 
 
 def _normalize_option(o: dict[str, Any]) -> dict[str, Any]:
@@ -99,6 +113,9 @@ def _normalize_option(o: dict[str, Any]) -> dict[str, Any]:
         "payPrice",
         "expireTime",
         "cardNo",
+        # 打车卡：地点 id / 车型编码，历史回放后点击仍能旁路
+        "poiId",
+        "vehicleType",
     ):
         if key in o and o.get(key) is not None:
             out[key] = o.get(key)

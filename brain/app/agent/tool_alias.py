@@ -20,6 +20,13 @@ TOOL_ALIASES: dict[str, str] = {
     "productPurchase": "推进商品购买流程",
     "trip_appeal": "加载行程申诉手册",
     "tripAppeal": "发起行程判责申诉",
+    "ride_hail": "加载打车手册",
+    "rideHail": "推进打车流程",
+    "searchRidePoi": "搜索打车地点",
+    "estimateRide": "预估打车价格",
+    "createRideOrder": "创建打车订单",
+    "queryRideOrder": "查询打车行程",
+    "cancelRideOrder": "取消打车订单",
     "submitTripAppeal": "提交行程申诉",
     "getAsyncTask": "查询异步任务进度",
     # 退款

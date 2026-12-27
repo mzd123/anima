@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.anima.reality.mapper.RidePoiMapper">
+  <select id="search" resultType="com.anima.reality.repo.model.RidePoiRow">
+    SELECT poi_id, name, alias_text, city, district, lng, lat, seq_no
+      FROM ride_poi
+     WHERE status = 1
+       AND (
+         name LIKE CONCAT('%', #{keyword}, '%')
+         OR alias_text LIKE CONCAT('%', #{keyword}, '%')
+       )
+     ORDER BY seq_no ASC
+     LIMIT 8
+  </select>
+
+  <select id="findById" resultType="com.anima.reality.repo.model.RidePoiRow">
+    SELECT poi_id, name, alias_text, city, district, lng, lat, seq_no
+      FROM ride_poi
+     WHERE poi_id = #{poiId} AND status = 1
+  </select>
+</mapper>

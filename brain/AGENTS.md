@@ -35,6 +35,8 @@ app/
 
 行程判责申诉：外层只调 `tripAppeal`；内部 `submitTripAppeal` 后按 v2 轮询 `getAsyncTask`，审核进度以 reality 为准。`async_job` 只记本轮等待。
 
+乘客打车：外层只调 `rideHail`；内部搜点/预估/下单/查单/取消。槽位和阶段在 `ride_skill.py`，行程状态以 reality 查单为准。详见 `docs/ride-hail-case.md`。
+
 ## 运行
 
 ```bash

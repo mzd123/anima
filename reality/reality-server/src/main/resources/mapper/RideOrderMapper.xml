@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.anima.reality.mapper.RideOrderMapper">
+  <insert id="insert">
+    INSERT INTO ride_order (
+      order_id, passenger_no, estimate_token, origin_name, dest_name,
+      vehicle_type, vehicle_name, price, status
+    ) VALUES (
+      #{orderId}, #{passengerNo}, #{estimateToken}, #{originName}, #{destName},
+      #{vehicleType}, #{vehicleName}, #{price}, 'matching'
+    )
+  </insert>
+
+  <select id="findById" resultType="com.anima.reality.repo.model.RideOrderRow">
+    SELECT order_id, passenger_no, estimate_token, origin_name, dest_name,
+           vehicle_type, vehicle_name, price, status,
+           driver_name, driver_phone, car_plate, cancel_fee, created_at
+      FROM ride_order
+     WHERE order_id = #{orderId}
+  </select>
+
+  <select id="findActive" resultType="com.anima.reality.repo.model.RideOrderRow">
+    SELECT order_id, passenger_no, estimate_token, origin_name, dest_name,
+           vehicle_type, vehicle_name, price, status,
+           driver_name, driver_phone, car_plate, cancel_fee, created_at
+      FROM ride_order
+     WHERE passenger_no = #{passengerNo}
+       AND status IN ('matching', 'accepted', 'arrived', 'in_trip')
+     ORDER BY created_at DESC
+     LIMIT 1
+  </select>
+
+  <update id="updateProgress">
+    UPDATE ride_order
+       SET status = #{status},
+           driver_name = #{driverName},
+           driver_phone = #{driverPhone},
+           car_plate = #{carPlate}
+     WHERE order_id = #{orderId}
+       AND status NOT IN ('cancelled', 'completed')
+  </update>
+
+  <update id="markCancelled">
+    UPDATE ride_order
+       SET status = 'cancelled', cancel_fee = #{cancelFee}, cancelled_at = NOW()
+     WHERE order_id = #{orderId}
+       AND status IN ('matching', 'accepted', 'arrived')
+  </update>
+</mapper>
